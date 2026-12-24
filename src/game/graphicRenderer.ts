@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Frequency,
   PlatformRect,
@@ -6,17 +11,24 @@ import {
   isPlatformActive,
 } from './stageGenerator';
 import {
+  EnemyKind,
   EnemyRig3D,
   HeroRig3D,
+  HeroWeaponKind,
   addInkOutline,
   createEnemyRig3D,
+  createFloorCircuitRune3D,
   createHadesMaterial,
   createHeroRig3D,
+  createLabConsole3D,
+  createObservationBooth3D,
   createPaintedFloorTexture,
   createPrismObelisk3D,
   createSpecimenColumn3D,
   setGroupHitFlash,
 } from './models3d';
+
+export type { EnemyKind, HeroWeaponKind };
 
 export interface RenderPlayer {
   x: number;
@@ -33,13 +45,12 @@ export interface RenderPlayer {
   slashAngle: number;
   slashDir: number;
   slashRadius: number;
+  comboStep: 1 | 2 | 3;
   hitFlash: number;
   coyoteTimer: number;
   fallingTimer: number;
   runPhase: number;
 }
-
-export type EnemyKind = 'hound' | 'weaver' | 'acolyte' | 'jester' | 'boss';
 
 export interface RenderEnemy {
   id: number;
@@ -51,6 +62,10 @@ export interface RenderEnemy {
   r: number;
   hp: number;
   maxHp: number;
+  armor: number;
+  maxArmor: number;
+  isElite: boolean;
+  staggerTimer: number;
   freq: Frequency;
   tags: number;
   hitFlash: number;
@@ -94,6 +109,34 @@ export interface RenderBeam {
   width: number;
 }
 
+export interface RenderHazard {
+  x: number;
+  y: number;
+  r: number;
+  progress: number; // 0 -> 1 before detonation
+  color: string;
+}
+
+export interface RenderLaser {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+  firing: boolean;
+  color: string;
+}
+
+export interface RenderFloorDecal {
+  x: number;
+  y: number;
+  r: number;
+  rot: number;
+  life: number;
+  maxLife: number;
+  kind: 'scorch' | 'rubble' | 'ego';
+}
+
 export interface RenderParticle {
   x: number;
   y: number;
@@ -120,13 +163,59 @@ export interface RenderCallout {
   scale: number;
 }
 
+export type ThresholdPhase = 'baseline' | 'crossing' | 'breakthrough';
+
+export interface RenderEgoWave {
+  x: number;
+  y: number;
+  r: number;
+  maxR: number;
+  t: number; // 0 -> 1 expansion progress
+}
+
+export interface RenderSpawnTelegraph {
+  x: number;
+  y: number;
+  kind: EnemyKind;
+  progress: number; // 0 -> 1
+}
+
+export interface RenderRewardRelic {
+  x: number;
+  y: number;
+  label: string;
+  sublabel: string;
+  accent: string;
+  kind: 'boon' | 'fountain' | 'traces';
+}
+
+export interface RenderExitPortal {
+  id: string;
+  x: number;
+  y: number;
+  label: string;
+  sublabel: string;
+  accent: string;
+  charge: number; // 0 -> 1 while player steps into gate
+}
+
 export interface RenderSnapshot {
   time: number;
   stage: StageLayout;
+  weaponId: HeroWeaponKind;
   freq: Frequency;
   prevFreq: Frequency;
   flipAnim: number;
   flipDir: number;
+  threshold: number; // 0..100
+  phase: ThresholdPhase;
+  egoWave: RenderEgoWave | null;
+  pendingSpawns: RenderSpawnTelegraph[];
+  rewardRelic: RenderRewardRelic | null;
+  exitPortals: RenderExitPortal[];
+  hazards: RenderHazard[];
+  lasers: RenderLaser[];
+  decals: RenderFloorDecal[];
   shakeX: number;
   shakeY: number;
   slowMo: number;
@@ -167,9 +256,60 @@ interface ZoneVisual {
   inner: THREE.Mesh;
 }
 
+interface SpawnSigilRig {
+  group: THREE.Group;
+  ring: THREE.Mesh;
+  pillar: THREE.Mesh;
+}
+
+interface PortalRig3D {
+  group: THREE.Group;
+  ring: THREE.Mesh;
+  core: THREE.Mesh;
+  leftPillar: THREE.Mesh;
+  rightPillar: THREE.Mesh;
+}
+
+const ChromaticVignetteShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVignette: { value: 0.34 },
+    uChroma: { value: 0.0012 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uVignette;
+    uniform float uChroma;
+    varying vec2 vUv;
+    void main() {
+      vec2 center = vUv - 0.5;
+      float dist = length(center);
+      vec2 dir = dist > 0.001 ? center / dist : vec2(0.0);
+      float shift = uChroma * (0.4 + dist * 1.4);
+      float r = texture2D(tDiffuse, vUv + dir * shift).r;
+      float g = texture2D(tDiffuse, vUv).g;
+      float b = texture2D(tDiffuse, vUv - dir * shift).b;
+      vec3 col = vec3(r, g, b);
+      float vig = smoothstep(0.95, 0.28, dist);
+      col *= mix(1.0 - uVignette, 1.0, vig);
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};
+
 export class GraphicRenderer {
   private webglRenderer: THREE.WebGLRenderer | null = null;
   private webglCanvas: HTMLCanvasElement | null = null;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private vignettePass: ShaderPass | null = null;
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-500, 500, 280, -280, 10, 3500);
 
@@ -185,6 +325,8 @@ export class GraphicRenderer {
   private viewW = 0;
   private viewH = 0;
   private lastTime = 0;
+  private hyperBlend = 0; // Smoothly eases 0 (baseline) -> 0.42 (crossing) -> 1.0 (breakthrough)
+  private activeWeapon: HeroWeaponKind = 'blade';
 
   // Textures & Environment Groups
   private lucidTex!: THREE.CanvasTexture;
@@ -195,28 +337,60 @@ export class GraphicRenderer {
   private builtStageKey = '';
   private activeFreq: Frequency = 'lucid';
 
-  // Stage visuals
+  // Stage visuals & environmental storytelling props
   private solidTopMeshes: THREE.Mesh[] = [];
   private solidCliffMeshes: THREE.Mesh[] = [];
   private bridges: BridgeVisual[] = [];
   private pillars: PillarVisual[] = [];
   private mirrors: MirrorVisual[] = [];
   private zones: ZoneVisual[] = [];
+  private propPairs: Array<{ lucidObj: THREE.Group; hyperObj: THREE.Group }> = [];
   private abyssMonoliths: THREE.Mesh[] = [];
+  private observationBooths: THREE.Group[] = [];
+  private sporePoints!: THREE.Points;
+  private sporeBasePos: Float32Array = new Float32Array(0);
   private abyssHalo!: THREE.Mesh;
 
   // Entity 3D rigs
   private hero!: HeroRig3D;
   private enemyRigs = new Map<number, EnemyRig3D>();
-  private bulletPool: THREE.Mesh[] = [];
+  private mutationRings: THREE.Mesh[] = [];
+  private spawnSigilPool: SpawnSigilRig[] = [];
+  private bulletPool: Array<{
+    group: THREE.Group;
+    head: THREE.Mesh;
+    core: THREE.Mesh;
+    tail: THREE.Mesh;
+    fin: THREE.Mesh;
+  }> = [];
   private ghostBulletPool: THREE.Mesh[] = [];
   private beamPool: THREE.Mesh[] = [];
+  private hazardPool: Array<{ group: THREE.Group; outer: THREE.Mesh; fill: THREE.Mesh }> = [];
+  private laserPool: THREE.Mesh[] = [];
+  private decalPool: THREE.Mesh[] = [];
   private fallingMeshes: THREE.Mesh[] = [];
+
+  // Physical In-Arena 3D Boon Relic & Exit Gate Portals
+  private relicGroup = new THREE.Group();
+  private relicCrystal!: THREE.Mesh;
+  private relicRingA!: THREE.Mesh;
+  private relicRingB!: THREE.Mesh;
+  private relicBeam!: THREE.Mesh;
+  private portalPool: PortalRig3D[] = [];
+
+  // 3D Ego Death Shockwave FX
+  private egoWaveGroup = new THREE.Group();
+  private egoWaveRing!: THREE.Mesh;
+  private egoWaveOuterRing!: THREE.Mesh;
+  private egoWaveDome!: THREE.Mesh;
+  private egoReadyRing!: THREE.Mesh;
 
   // Shared lights
   private dirLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private heroPointLight!: THREE.PointLight;
+  private bgColorScratch = new THREE.Color();
+  private fogColorScratch = new THREE.Color();
 
   constructor() {
     this.scene.add(this.abyssGroup, this.stageGroup, this.dynamicGroup);
@@ -252,6 +426,22 @@ export class GraphicRenderer {
     this.webglRenderer.shadowMap.enabled = true;
     this.webglRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.webglRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.webglRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.webglRenderer.toneMappingExposure = 1.08;
+
+    // Studio Post-Processing Pipeline: Scene -> Selective UnrealBloom -> Chromatic Vignette -> sRGB Output
+    this.composer = new EffectComposer(this.webglRenderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(960, 540),
+      0.24, // crisp selective bloom strength (scales up in Breakthrough / Ego Death!)
+      0.46, // smooth bloom radius
+      0.84  // selective threshold so bridges stay crisp while bolts, lasers, Aegis & relics glow!
+    );
+    this.composer.addPass(this.bloomPass);
+    this.vignettePass = new ShaderPass(ChromaticVignetteShader);
+    this.composer.addPass(this.vignettePass);
+    this.composer.addPass(new OutputPass());
 
     // Scene lighting
     this.hemiLight = new THREE.HemisphereLight(0xbbeeff, 0x0b1626, 0.95);
@@ -282,6 +472,103 @@ export class GraphicRenderer {
     this.hero = createHeroRig3D();
     this.hero.root.scale.setScalar(1.28);
     this.dynamicGroup.add(this.hero.root);
+
+    // 3D Hero "EGO DEATH READY" pulsing ground mandala ring
+    this.egoReadyRing = new THREE.Mesh(
+      new THREE.RingGeometry(24, 34, 6),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd500,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.egoReadyRing.rotation.x = -Math.PI / 2;
+    this.egoReadyRing.position.y = 2.5;
+    this.egoReadyRing.visible = false;
+    this.dynamicGroup.add(this.egoReadyRing);
+
+    // 3D Expanding EGO DEATH Shockwave (Additive Torus + Outer Shock Rim + Hemisphere Dome!)
+    this.egoWaveRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1, 0.085, 10, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd500,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.egoWaveRing.rotation.x = Math.PI / 2;
+    this.egoWaveRing.position.y = 14;
+
+    this.egoWaveOuterRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.06, 0.04, 8, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xff168a,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.egoWaveOuterRing.rotation.x = Math.PI / 2;
+    this.egoWaveOuterRing.position.y = 18;
+
+    this.egoWaveDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2a9d,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.egoWaveGroup.add(this.egoWaveRing, this.egoWaveOuterRing, this.egoWaveDome);
+    this.egoWaveGroup.visible = false;
+    this.dynamicGroup.add(this.egoWaveGroup);
+
+    // Physical In-Arena 3D Reward Relic (Boon Core / Healing Fountain)
+    this.relicCrystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(18, 0),
+      new THREE.MeshBasicMaterial({ color: 0xc6ff00 })
+    );
+    this.relicCrystal.position.y = 44;
+    addInkOutline(this.relicCrystal, 1.4);
+
+    this.relicRingA = new THREE.Mesh(
+      new THREE.TorusGeometry(28, 2.4, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.92 })
+    );
+    this.relicRingA.position.y = 44;
+
+    this.relicRingB = new THREE.Mesh(
+      new THREE.TorusGeometry(36, 1.8, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffd500, transparent: true, opacity: 0.78 })
+    );
+    this.relicRingB.rotation.x = Math.PI / 2;
+    this.relicRingB.position.y = 4;
+
+    this.relicBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(16, 30, 260, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xc6ff00,
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.relicBeam.position.y = 130;
+
+    this.relicGroup.add(this.relicCrystal, this.relicRingA, this.relicRingB, this.relicBeam);
+    this.relicGroup.visible = false;
+    this.dynamicGroup.add(this.relicGroup);
 
     // Abyss background 3D monoliths & sacred halo
     this.buildAbyssBackdrop();
@@ -323,6 +610,67 @@ export class GraphicRenderer {
     this.abyssHalo.rotation.x = Math.PI / 2;
     this.abyssHalo.position.set(1100, -180, 675);
     this.abyssGroup.add(this.abyssHalo);
+
+    // Floating Mantis Observation Booths overlooking the abyss perimeter!
+    const boothSpecs: Array<[number, number, number, number]> = [
+      [380, 75, 110, 0.45],
+      [1820, 82, 130, -0.55],
+      [280, 68, 1230, 2.35],
+      [1880, 78, 1210, -2.4],
+    ];
+    for (const [bx, by, bz, yaw] of boothSpecs) {
+      const booth = createObservationBooth3D();
+      booth.position.set(bx, by, bz);
+      booth.rotation.y = yaw;
+      booth.userData.baseY = by;
+      this.abyssGroup.add(booth);
+      this.observationBooths.push(booth);
+    }
+
+    // 180 Drifting 3D Atmospheric Spores / Lab Dust Motes rising gently around the islands
+    const sporeCount = 180;
+    const sporePos = new Float32Array(sporeCount * 3);
+    this.sporeBasePos = new Float32Array(sporeCount * 3);
+    for (let i = 0; i < sporeCount; i++) {
+      // Deterministic golden-ratio spread across the 2200x1350 chamber volume
+      const fx = ((i * 0.6180339887) % 1) * 2300 - 50;
+      const fy = -80 + ((i * 0.3819660113) % 1) * 270;
+      const fz = ((i * 0.7548776662) % 1) * 1450 - 50;
+      sporePos[i * 3] = fx;
+      sporePos[i * 3 + 1] = fy;
+      sporePos[i * 3 + 2] = fz;
+      this.sporeBasePos[i * 3] = fx;
+      this.sporeBasePos[i * 3 + 1] = fy;
+      this.sporeBasePos[i * 3 + 2] = fz;
+    }
+    const sporeGeo = new THREE.BufferGeometry();
+    sporeGeo.setAttribute('position', new THREE.BufferAttribute(sporePos, 3));
+
+    // Soft radial bokeh orb texture so atmospheric spores look like dreamy floating motes, not hard squares!
+    const orbCanvas = document.createElement('canvas');
+    orbCanvas.width = 32;
+    orbCanvas.height = 32;
+    const octx = orbCanvas.getContext('2d')!;
+    const grad = octx.createRadialGradient(16, 16, 1, 16, 16, 15);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    octx.fillStyle = grad;
+    octx.fillRect(0, 0, 32, 32);
+    const orbTex = new THREE.CanvasTexture(orbCanvas);
+
+    const sporeMat = new THREE.PointsMaterial({
+      color: 0x7ef9ff,
+      map: orbTex,
+      size: 11,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.sporePoints = new THREE.Points(sporeGeo, sporeMat);
+    this.abyssGroup.add(this.sporePoints);
   }
 
   private rebuildStage3D(stage: StageLayout): void {
@@ -336,6 +684,7 @@ export class GraphicRenderer {
     this.pillars = [];
     this.mirrors = [];
     this.zones = [];
+    this.propPairs = [];
 
     // Clear enemy rigs from previous chamber
     for (const rig of this.enemyRigs.values()) {
@@ -344,6 +693,7 @@ export class GraphicRenderer {
     this.enemyRigs.clear();
 
     // Build 3D Platforms & Bridges
+    let solidIdx = 0;
     for (const p of stage.platforms) {
       const cx = p.x + p.w * 0.5;
       const cz = p.y + p.h * 0.5;
@@ -387,6 +737,41 @@ export class GraphicRenderer {
         edge.position.copy(topMesh.position);
         edge.userData.isSlabEdge = true;
         this.stageGroup.add(edge);
+
+        // Environmental Storytelling Props: Floor Circuit Runes & Corner Lab Consoles on large islands!
+        if (p.w >= 260 && p.h >= 240) {
+          const lucidRune = createFloorCircuitRune3D('lucid');
+          const hyperRune = createFloorCircuitRune3D('hyperspace');
+          const runeScale = Math.min(1.5, Math.min(p.w, p.h) / 340);
+          lucidRune.position.set(cx, 0.35, cz);
+          hyperRune.position.set(cx, 0.35, cz);
+          lucidRune.scale.setScalar(runeScale);
+          hyperRune.scale.setScalar(runeScale);
+          this.stageGroup.add(lucidRune, hyperRune);
+          this.propPairs.push({ lucidObj: lucidRune, hyperObj: hyperRune });
+
+          // Place 1-2 Mantis Lab Telemetry Consoles near outer corners (well clear of center combat!)
+          const cornerInset = 44;
+          const cornerOffsets: Array<[number, number, number]> =
+            solidIdx % 2 === 0
+              ? [
+                  [p.x + cornerInset, p.y + cornerInset, Math.PI * 0.25],
+                  [p.x + p.w - cornerInset, p.y + cornerInset, -Math.PI * 0.25],
+                ]
+              : [[p.x + p.w - cornerInset, p.y + p.h - cornerInset, -Math.PI * 0.75]];
+
+          for (const [kx, kz, kyaw] of cornerOffsets) {
+            const lucidCon = createLabConsole3D('lucid');
+            const hyperCon = createLabConsole3D('hyperspace');
+            lucidCon.position.set(kx, 0, kz);
+            hyperCon.position.set(kx, 0, kz);
+            lucidCon.rotation.y = kyaw;
+            hyperCon.rotation.y = kyaw;
+            this.stageGroup.add(lucidCon, hyperCon);
+            this.propPairs.push({ lucidObj: lucidCon, hyperObj: hyperCon });
+          }
+        }
+        solidIdx++;
       } else {
         const isLucidB = p.kind === 'lucid_bridge';
         const bCol = isLucidB ? 0x00e5ff : 0xff168a;
@@ -521,14 +906,18 @@ export class GraphicRenderer {
       }
     });
 
-    // Toggle solid vs. ghost wireframe bridges
+    // All bridges remain permanently solid illuminated causeways
     for (const b of this.bridges) {
       const active = isPlatformActive(b.plat.kind, freq);
       b.solidMesh.visible = active;
-      b.wireMesh.visible = !active;
+      b.wireMesh.visible = false;
+      const mat = b.solidMesh.material as THREE.ShaderMaterial;
+      if (mat.uniforms?.uEmissiveStrength) {
+        mat.uniforms.uEmissiveStrength.value = isH ? 0.30 : 0.16;
+      }
     }
 
-    // Toggle Lucid vs. Hyper pillars & mirrors
+    // Toggle Lucid vs. Hyper pillars, mirrors & storytelling props
     for (const pil of this.pillars) {
       pil.lucidObj.visible = !isH;
       pil.hyperObj.visible = isH;
@@ -537,9 +926,16 @@ export class GraphicRenderer {
       m.lucid.group.visible = !isH;
       m.hyper.group.visible = isH;
     }
+    for (const prop of this.propPairs) {
+      prop.lucidObj.visible = !isH;
+      prop.hyperObj.visible = isH;
+    }
 
-    // Update abyss backdrop colors
+    // Update abyss backdrop colors & atmospheric spore tint
     (this.abyssHalo.material as THREE.MeshBasicMaterial).color.set(isH ? 0xff2a9d : 0x00e5ff);
+    if (this.sporePoints) {
+      (this.sporePoints.material as THREE.PointsMaterial).color.set(isH ? 0xff77d9 : 0x7ef9ff);
+    }
     for (const mon of this.abyssMonoliths) {
       const mat = mon.material as THREE.ShaderMaterial;
       mat.uniforms.uBaseColor.value.set(isH ? 0x260c45 : 0x1a3044);
@@ -630,9 +1026,11 @@ export class GraphicRenderer {
     const dt = Math.min(0.05, Math.max(0.001, snap.time - this.lastTime || 0.016));
     this.lastTime = snap.time;
 
-    // Resize WebGL renderer when viewport changes
+    // Resize WebGL renderer & post-processing composer when viewport changes
     if (this.webglCanvas && (this.viewW !== w || this.viewH !== h)) {
       this.webglRenderer!.setSize(w, h, false);
+      if (this.composer) this.composer.setSize(w, h);
+      if (this.bloomPass) this.bloomPass.setSize(w, h);
     }
 
     // Rebuild 3D stage geometry if stage changed
@@ -649,11 +1047,37 @@ export class GraphicRenderer {
     // Update panning camera
     this.updateCamera(w, h, snap, dt);
 
-    // Sync 3D Hero, Enemies, Bullets, Beams, Mirrors, Pillars
+    // Sync 3D Hero, Enemies, Bullets, Beams, Hazards, Lasers, Decals, Mirrors, Pillars
     this.syncDynamic3D(snap, dt);
 
-    // Render 3D scene!
-    this.webglRenderer!.render(this.scene, this.camera);
+    // Dynamic Post-Processing: elevate selective Bloom & Chromatic edge during Breakthrough & Ego Wave!
+    if (this.bloomPass && this.vignettePass) {
+      const targetBloom = snap.egoWave
+        ? 0.68
+        : snap.phase === 'breakthrough'
+        ? 0.42
+        : snap.phase === 'crossing'
+        ? 0.30
+        : 0.22;
+      this.bloomPass.strength += (targetBloom - this.bloomPass.strength) * Math.min(1, dt * 7);
+
+      const targetChroma = snap.egoWave
+        ? 0.0085
+        : snap.phase === 'breakthrough'
+        ? 0.0038
+        : snap.phase === 'crossing'
+        ? 0.002
+        : 0.001;
+      const curChroma = this.vignettePass.uniforms.uChroma.value as number;
+      this.vignettePass.uniforms.uChroma.value = curChroma + (targetChroma - curChroma) * Math.min(1, dt * 7);
+    }
+
+    // Render 3D scene through EffectComposer (Bloom + Chromatic Vignette + ACES sRGB Output)
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.webglRenderer!.render(this.scene, this.camera);
+    }
 
     // Render crisp 2D Graphic-Novel Overlay (Comic Flip Lightning, Callouts, Enemy HP/Tags, Aim Reticle!)
     ctx.clearRect(0, 0, w, h);
@@ -662,6 +1086,12 @@ export class GraphicRenderer {
 
   private syncDynamic3D(snap: RenderSnapshot, dt: number): void {
     const p = snap.player;
+
+    // Sync active Hero Weapon 3D rig (Prism Blade / Twin-Daggers / Refraction Scythe)
+    if (snap.weaponId && snap.weaponId !== this.activeWeapon) {
+      this.activeWeapon = snap.weaponId;
+      this.hero.setWeapon(snap.weaponId);
+    }
 
     // 1. Update Fluid Multi-Joint 3D Astral Drifter Rig
     this.hero.root.position.set(
@@ -715,17 +1145,29 @@ export class GraphicRenderer {
     this.hero.haloRing.rotation.z = snap.time * 1.3;
     this.hero.haloRing.position.y = 23 + Math.sin(snap.time * 3.8) * 1.8;
 
-    // Fluid full-torso twist & curved Phase-Blade sweeping arc on Slash!
+    // Fluid full-torso twist & curved Phase-Blade sweeping arc on 3-Hit Combo Slash!
     if (p.slashTimer > 0) {
       const prog = 1 - p.slashTimer / Math.max(0.01, p.slashDuration);
       const ease = 1 - Math.pow(1 - prog, 2);
-      const swing = p.slashDir * (-1.55 + ease * 3.1);
-      this.hero.upperBody.rotation.y = swing * 0.42;
-      this.hero.weaponPivot.rotation.y = swing * 0.85;
-      this.hero.weaponPivot.rotation.z = p.slashDir * 0.35;
-      this.hero.slashMat.opacity = Math.max(0, 0.94 * (1 - prog * 0.82));
+      const isFinisher = p.comboStep === 3;
+      const swingSpan = isFinisher ? 3.8 : 3.1;
+      const swing = p.slashDir * (-swingSpan * 0.5 + ease * swingSpan);
+      this.hero.upperBody.rotation.y = swing * (isFinisher ? 0.54 : 0.42);
+      this.hero.weaponPivot.rotation.y = swing * (isFinisher ? 1.02 : 0.85);
+      this.hero.weaponPivot.rotation.z = p.slashDir * (isFinisher ? 0.48 : 0.35);
+      this.hero.slashMat.opacity = Math.max(0, (isFinisher ? 1.0 : 0.94) * (1 - prog * 0.78));
+      this.hero.slashMat.color.set(
+        isFinisher
+          ? 0xffd500
+          : snap.freq === 'hyperspace'
+          ? 0xff2a9d
+          : snap.weaponId === 'scythe'
+          ? 0xc6ff00
+          : 0x00f0ff
+      );
       this.hero.slashArc.rotation.z = -p.slashAngle;
-      const sc = 0.88 + prog * 0.42;
+      const finisherMult = isFinisher ? 1.42 : snap.weaponId === 'scythe' ? 1.18 : 1.0;
+      const sc = (0.88 + prog * 0.42) * finisherMult;
       this.hero.slashArc.scale.set(sc, sc, 1);
     } else {
       const idleTwist = moving ? -sSin * 0.16 : Math.sin(snap.time * 2.5) * 0.05;
@@ -737,7 +1179,72 @@ export class GraphicRenderer {
 
     setGroupHitFlash(this.hero.body, p.hitFlash > 0 ? 1 : 0);
     this.heroPointLight.position.set(p.x, 58, p.y);
-    this.hero.footGlow.rotation.z = snap.time * 1.4;
+    const egoReady = snap.threshold >= 99.5;
+    this.heroPointLight.intensity = egoReady
+      ? 3.4 + Math.sin(snap.time * 14) * 0.9
+      : snap.phase === 'breakthrough'
+      ? 2.8
+      : snap.phase === 'crossing'
+      ? 2.45
+      : 2.1;
+    if (egoReady) {
+      this.heroPointLight.color.set(0xffd500);
+    } else {
+      this.heroPointLight.color.set(snap.freq === 'hyperspace' ? 0xff2a9d : 0x00f0ff);
+    }
+    this.hero.footGlow.rotation.z = snap.time * (egoReady ? 4.2 : 1.4);
+
+    // Smoothly cross-fade sky, fog, and hemisphere light across Baseline -> Crossing -> Breakthrough (~0.9s)
+    const targetBlend =
+      snap.phase === 'breakthrough'
+        ? 1.0
+        : snap.phase === 'crossing'
+        ? 0.28 + Math.max(0, Math.min(1, (snap.threshold - 35) / 40)) * 0.42
+        : 0.0;
+    const blendStep = 1 - Math.exp(-dt * 2.4);
+    this.hyperBlend += (targetBlend - this.hyperBlend) * blendStep;
+    const hb = this.hyperBlend;
+
+    this.bgColorScratch.setHex(0x0d1b2a).lerp(new THREE.Color(0x0f0421), hb);
+    (this.scene.background as THREE.Color).copy(this.bgColorScratch);
+    this.fogColorScratch.setHex(0x0f2234).lerp(new THREE.Color(0x180732), hb);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.fogColorScratch);
+    }
+    this.hemiLight.color.setHex(0xc2f0ff).lerp(new THREE.Color(0xff7ad9), hb);
+    this.hemiLight.groundColor.setHex(0x0c1b29).lerp(new THREE.Color(0x1a0630), hb);
+    this.dirLight.color.setHex(0xeef8ff).lerp(new THREE.Color(0xffe4b8), hb);
+
+    // Hero "EGO DEATH READY" pulsing ground mandala ring at 100% Threshold!
+    if (egoReady) {
+      this.egoReadyRing.visible = true;
+      this.egoReadyRing.position.set(p.x, 2.5, p.y);
+      this.egoReadyRing.rotation.z = -snap.time * 3.8;
+      const pulse = 1.05 + Math.sin(snap.time * 12) * 0.16;
+      this.egoReadyRing.scale.set(pulse, pulse, 1);
+      const mat = this.egoReadyRing.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.68 + Math.sin(snap.time * 10) * 0.25;
+      mat.color.set(Math.sin(snap.time * 10) > 0 ? 0xffd500 : 0xff168a);
+    } else {
+      this.egoReadyRing.visible = false;
+    }
+
+    // 3D Expanding EGO DEATH Shockwave!
+    if (snap.egoWave) {
+      const ew = snap.egoWave;
+      const fade = Math.max(0, 1 - ew.t);
+      const rad = Math.max(16, ew.r);
+      this.egoWaveGroup.visible = true;
+      this.egoWaveGroup.position.set(ew.x, 0, ew.y);
+      this.egoWaveRing.scale.set(rad, rad, rad * 0.65);
+      this.egoWaveOuterRing.scale.set(rad * 1.06, rad * 1.06, rad * 0.45);
+      this.egoWaveDome.scale.set(rad * 0.96, rad * 0.34, rad * 0.96);
+      (this.egoWaveRing.material as THREE.MeshBasicMaterial).opacity = Math.min(1, fade * 1.4);
+      (this.egoWaveOuterRing.material as THREE.MeshBasicMaterial).opacity = Math.min(1, fade * 1.25);
+      (this.egoWaveDome.material as THREE.MeshBasicMaterial).opacity = fade * 0.38;
+    } else {
+      this.egoWaveGroup.visible = false;
+    }
 
     // 2. Sync Cover Pillars visibility (destroyed pillars hide!)
     for (const pv of this.pillars) {
@@ -747,33 +1254,55 @@ export class GraphicRenderer {
       pv.hyperObj.visible = alive && snap.freq === 'hyperspace';
     }
 
-    // 3. Animate Prism Obelisks & Resonance Zones & Abyss
+    // 3. Animate Prism Obelisks, Resonance Zones, Observation Booths & Drifting Spores
+    const phaseSpinMult = snap.phase === 'breakthrough' ? 2.4 : snap.phase === 'crossing' ? 1.65 : 1.0;
     for (const mv of this.mirrors) {
       const live = snap.stage.mirrors.find((m) => m.id === mv.id);
       const pulse = live ? live.pulse : 0;
       const cur = snap.freq === 'lucid' ? mv.lucid : mv.hyper;
-      cur.crystal.rotation.y = snap.time * 1.6;
+      cur.crystal.rotation.y = snap.time * 1.6 * phaseSpinMult;
       cur.crystal.position.y = 48 + Math.sin(snap.time * 3.2 + mv.x * 0.01) * 6;
-      const s = 1 + pulse * 0.35;
+      const phaseBoost = snap.phase === 'crossing' ? 0.14 : snap.phase === 'breakthrough' ? 0.24 : 0;
+      const s = 1 + pulse * 0.35 + phaseBoost;
       cur.crystal.scale.set(0.85 * s, 1.65 * s, 0.85 * s);
-      cur.ring.rotation.z = -snap.time * 2.0;
+      cur.ring.rotation.z = -snap.time * 2.0 * phaseSpinMult;
     }
     for (const zv of this.zones) {
-      const active = zv.freq === snap.freq;
-      zv.ring.rotation.z = snap.time * (active ? 0.8 : 0.15);
-      (zv.ring.material as THREE.MeshBasicMaterial).opacity = active ? 0.78 : 0.18;
-      (zv.inner.material as THREE.MeshBasicMaterial).opacity = active ? 0.16 : 0.02;
+      const active = zv.freq === snap.freq || snap.phase === 'crossing';
+      zv.ring.rotation.z = snap.time * (active ? 0.95 : 0.18);
+      (zv.ring.material as THREE.MeshBasicMaterial).opacity = active ? 0.78 : 0.24;
+      (zv.inner.material as THREE.MeshBasicMaterial).opacity = active ? 0.16 : 0.04;
     }
-    this.abyssHalo.rotation.z = snap.time * 0.08;
+    this.abyssHalo.rotation.z = snap.time * 0.08 * phaseSpinMult;
 
-    // 4. Sync 3D Enemy Rigs
+    for (let i = 0; i < this.observationBooths.length; i++) {
+      const booth = this.observationBooths[i];
+      const baseY = (booth.userData.baseY as number) ?? 75;
+      booth.position.y = baseY + Math.sin(snap.time * 0.85 + i * 1.7) * 9;
+    }
+    if (this.sporePoints && this.sporeBasePos.length > 0) {
+      const posAttr = this.sporePoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const riseSpeed = 16 * phaseSpinMult;
+      for (let i = 0; i < arr.length; i += 3) {
+        const idx = i / 3;
+        arr[i] = this.sporeBasePos[i] + Math.sin(snap.time * 0.7 + idx) * 18;
+        arr[i + 1] = ((this.sporeBasePos[i + 1] + snap.time * riseSpeed + 80) % 270) - 80;
+        arr[i + 2] = this.sporeBasePos[i + 2] + Math.cos(snap.time * 0.6 + idx * 1.3) * 18;
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    // 4. Sync 3D Enemy Rigs, Golden Aegis Armor Barriers + Breakthrough Mutation Aura Rings!
     const aliveIds = new Set<number>();
+    const mutated = snap.phase === 'breakthrough';
+    let mutIdx = 0;
     for (const e of snap.enemies) {
       aliveIds.add(e.id);
       let rig = this.enemyRigs.get(e.id);
       if (!rig) {
         rig = createEnemyRig3D(e.kind, e.freq);
-        rig.root.scale.setScalar(1.28);
+        rig.root.scale.setScalar(e.isElite ? 1.44 : 1.28);
         this.dynamicGroup.add(rig.root);
         this.enemyRigs.set(e.id, rig);
       }
@@ -781,7 +1310,39 @@ export class GraphicRenderer {
       rig.root.position.z = e.y;
       rig.root.rotation.y = Math.atan2(Math.cos(e.telegraphAngle), Math.sin(e.telegraphAngle));
       rig.animate(snap.time + e.phase, dt, Math.hypot(e.vx, e.vy), e.telegraph);
+      rig.setArmor(e.maxArmor > 0 ? e.armor / e.maxArmor : 0);
       setGroupHitFlash(rig.root, e.hitFlash > 0 ? 1 : 0);
+
+      if (mutated) {
+        if (mutIdx >= this.mutationRings.length) {
+          const mr = new THREE.Mesh(
+            new THREE.RingGeometry(0.84, 1.12, 6),
+            new THREE.MeshBasicMaterial({
+              color: 0xff168a,
+              transparent: true,
+              opacity: 0.78,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          mr.rotation.x = -Math.PI / 2;
+          this.dynamicGroup.add(mr);
+          this.mutationRings.push(mr);
+        }
+        const mr = this.mutationRings[mutIdx++];
+        mr.visible = true;
+        mr.position.set(e.x, 3, e.y);
+        const rad = e.r * (1.42 + Math.sin(snap.time * 8 + e.phase) * 0.12);
+        mr.scale.set(rad, rad, 1);
+        mr.rotation.z = snap.time * 2.6 + e.phase;
+        (mr.material as THREE.MeshBasicMaterial).color.set(
+          Math.sin(snap.time * 6 + e.id) > 0 ? 0xff168a : 0xffd500
+        );
+      }
+    }
+    for (let i = mutIdx; i < this.mutationRings.length; i++) {
+      this.mutationRings[i].visible = false;
     }
     for (const [id, rig] of this.enemyRigs.entries()) {
       if (!aliveIds.has(id)) {
@@ -790,7 +1351,7 @@ export class GraphicRenderer {
       }
     }
 
-    // 5. Sync 3D Falling Abyss Units (REALITY DROP!! tumbling into the chasm!)
+    // 5. Sync 3D Falling Abyss Units (unused unless falling animation active)
     while (this.fallingMeshes.length < snap.falling.length) {
       const m = new THREE.Mesh(
         new THREE.OctahedronGeometry(16, 0),
@@ -817,60 +1378,105 @@ export class GraphicRenderer {
       }
     }
 
-    // 6. Sync 3D Phase-Coded Bullets (Solid blazing spheres vs. translucent wireframe ghosts!)
+    // 6. Sync 3D Directional Plasma Bolts (Sharp faceted arrowheads + hot core + elongated energy tail!)
     let solidIdx = 0;
-    let ghostIdx = 0;
     for (const b of snap.bullets) {
-      const active = b.fromPlayer || b.freq === snap.freq;
       const col = b.fromPlayer
         ? b.isPrismRay
           ? 0xffd24c
-          : snap.freq === 'lucid'
-          ? 0x00f0ff
-          : 0xff2a9d
+          : snap.phase === 'breakthrough'
+          ? 0xff2a9d
+          : snap.phase === 'crossing'
+          ? 0xc6ff00
+          : 0x00f0ff
+        : snap.phase === 'breakthrough'
+        ? 0xff168a
         : b.freq === 'lucid'
-        ? 0x00e5ff
+        ? 0xff7b00
         : 0xff168a;
 
-      if (active) {
-        if (solidIdx >= this.bulletPool.length) {
-          const m = new THREE.Mesh(
-            new THREE.SphereGeometry(1, 10, 10),
-            new THREE.MeshBasicMaterial({ color: 0xffffff })
-          );
-          addInkOutline(m, 0.22, 0xffffff);
-          this.dynamicGroup.add(m);
-          this.bulletPool.push(m);
-        }
-        const m = this.bulletPool[solidIdx++];
-        m.visible = true;
-        m.position.set(b.x, 24, b.y);
-        m.scale.setScalar(b.r * 1.15);
-        (m.material as THREE.MeshBasicMaterial).color.set(col);
-      } else {
-        if (ghostIdx >= this.ghostBulletPool.length) {
-          const m = new THREE.Mesh(
-            new THREE.OctahedronGeometry(1, 0),
-            new THREE.MeshBasicMaterial({
-              color: 0xffffff,
-              wireframe: true,
-              transparent: true,
-              opacity: 0.38,
-            })
-          );
-          this.dynamicGroup.add(m);
-          this.ghostBulletPool.push(m);
-        }
-        const m = this.ghostBulletPool[ghostIdx++];
-        m.visible = true;
-        m.position.set(b.x, 24, b.y);
-        m.scale.setScalar(b.r * 1.1);
-        m.rotation.y = snap.time * 4;
-        (m.material as THREE.MeshBasicMaterial).color.set(col);
+      if (solidIdx >= this.bulletPool.length) {
+        const group = new THREE.Group();
+
+        // Sharp forward-pointing faceted warhead (+Z forward)
+        const headGeo = new THREE.ConeGeometry(0.88, 2.9, 6);
+        headGeo.rotateX(Math.PI / 2);
+        const head = new THREE.Mesh(headGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        head.position.z = 1.1;
+        addInkOutline(head, 0.24, 0x07060d);
+
+        // Blazing incandescent inner core needle
+        const coreGeo = new THREE.ConeGeometry(0.45, 2.4, 5);
+        coreGeo.rotateX(Math.PI / 2);
+        const core = new THREE.Mesh(
+          coreGeo,
+          new THREE.MeshBasicMaterial({ color: 0xffffff })
+        );
+        core.position.z = 1.25;
+
+        // Tapered trailing plasma wake (-Z backward, stretched by velocity!)
+        const tailGeo = new THREE.ConeGeometry(0.68, 4.6, 6);
+        tailGeo.rotateX(-Math.PI / 2);
+        const tail = new THREE.Mesh(
+          tailGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.72,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        tail.position.z = -2.1;
+
+        // Stabilizer energy ring near base of projectile
+        const fin = new THREE.Mesh(
+          new THREE.TorusGeometry(0.95, 0.16, 6, 12),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.85,
+          })
+        );
+        fin.position.z = -0.35;
+
+        group.add(head, core, tail, fin);
+        this.dynamicGroup.add(group);
+        this.bulletPool.push({ group, head, core, tail, fin });
       }
+
+      const rig = this.bulletPool[solidIdx++];
+      rig.group.visible = true;
+      rig.group.position.set(b.x, 24, b.y);
+      // Orient forward (+Z) strictly along velocity vector (vx, vy -> X, Z)
+      const spd = Math.hypot(b.vx, b.vy);
+      if (spd > 1) {
+        rig.group.rotation.y = Math.atan2(b.vx, b.vy);
+      }
+      const baseScale = b.r * 0.92;
+      rig.group.scale.setScalar(baseScale);
+      const tailStretch = Math.min(2.1, Math.max(0.85, spd / 340));
+      rig.tail.scale.set(1, 1, tailStretch);
+      rig.tail.position.z = -1.65 * tailStretch;
+      rig.head.rotation.z = snap.time * (b.fromPlayer ? 12 : 7);
+      rig.fin.rotation.z = -snap.time * 10;
+      rig.fin.visible = b.fromPlayer || !!b.isPrismRay;
+
+      (rig.head.material as THREE.MeshBasicMaterial).color.set(col);
+      (rig.tail.material as THREE.MeshBasicMaterial).color.set(col);
+      (rig.fin.material as THREE.MeshBasicMaterial).color.set(
+        b.fromPlayer ? 0xffffff : 0xffd500
+      );
+      (rig.core.material as THREE.MeshBasicMaterial).color.set(
+        b.fromPlayer ? 0xffffff : 0xfff3b0
+      );
     }
-    for (let i = solidIdx; i < this.bulletPool.length; i++) this.bulletPool[i].visible = false;
-    for (let i = ghostIdx; i < this.ghostBulletPool.length; i++) this.ghostBulletPool[i].visible = false;
+    for (let i = solidIdx; i < this.bulletPool.length; i++) {
+      this.bulletPool[i].group.visible = false;
+    }
+    for (let i = 0; i < this.ghostBulletPool.length; i++) {
+      this.ghostBulletPool[i].visible = false;
+    }
 
     // 7. Sync 3D Prism Refracted Laser Beams
     while (this.beamPool.length < snap.beams.length) {
@@ -904,6 +1510,351 @@ export class GraphicRenderer {
         m.visible = false;
       }
     }
+
+    // 8. Sync 3D Enemy Summoning Sigils (1.05s ritual telegraph before foes rise!)
+    while (this.spawnSigilPool.length < snap.pendingSpawns.length) {
+      const group = new THREE.Group();
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(18, 28, 6),
+        new THREE.MeshBasicMaterial({
+          color: 0xff168a,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 3;
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(8, 20, 120, 6, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xff168a,
+          transparent: true,
+          opacity: 0.25,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      pillar.position.y = 60;
+      group.add(ring, pillar);
+      this.dynamicGroup.add(group);
+      this.spawnSigilPool.push({ group, ring, pillar });
+    }
+    for (let i = 0; i < this.spawnSigilPool.length; i++) {
+      const rig = this.spawnSigilPool[i];
+      if (i < snap.pendingSpawns.length) {
+        const sp = snap.pendingSpawns[i];
+        rig.group.visible = true;
+        rig.group.position.set(sp.x, 0, sp.y);
+        const sc = 0.55 + sp.progress * 0.65;
+        rig.ring.scale.set(sc, sc, 1);
+        rig.ring.rotation.z = snap.time * 4.5 + i;
+        rig.pillar.scale.set(1 - sp.progress * 0.4, 0.4 + sp.progress * 0.8, 1 - sp.progress * 0.4);
+        const col = sp.kind === 'boss' ? 0xffd500 : sp.kind === 'jester' ? 0xff168a : 0x00f0ff;
+        (rig.ring.material as THREE.MeshBasicMaterial).color.set(col);
+        (rig.pillar.material as THREE.MeshBasicMaterial).color.set(col);
+        (rig.pillar.material as THREE.MeshBasicMaterial).opacity = 0.14 + sp.progress * 0.34;
+      } else {
+        rig.group.visible = false;
+      }
+    }
+
+    // 9. Sync Physical In-Arena 3D Boon Relic / Healing Fountain
+    if (snap.rewardRelic) {
+      const rr = snap.rewardRelic;
+      const col = new THREE.Color(rr.accent);
+      this.relicGroup.visible = true;
+      this.relicGroup.position.set(rr.x, 0, rr.y);
+      this.relicCrystal.position.y = 44 + Math.sin(snap.time * 3.2) * 7;
+      this.relicCrystal.rotation.y = snap.time * 1.9;
+      this.relicCrystal.rotation.x = Math.sin(snap.time * 1.4) * 0.25;
+      this.relicRingA.position.y = this.relicCrystal.position.y;
+      this.relicRingA.rotation.x = snap.time * 1.7;
+      this.relicRingA.rotation.y = snap.time * 1.1;
+      this.relicRingB.rotation.z = -snap.time * 1.4;
+      (this.relicCrystal.material as THREE.MeshBasicMaterial).color.copy(col);
+      (this.relicRingA.material as THREE.MeshBasicMaterial).color.set(
+        rr.kind === 'fountain' ? 0x34f5a8 : 0x00f0ff
+      );
+      (this.relicBeam.material as THREE.MeshBasicMaterial).color.copy(col);
+      (this.relicBeam.material as THREE.MeshBasicMaterial).opacity =
+        0.15 + Math.sin(snap.time * 4) * 0.05;
+    } else {
+      this.relicGroup.visible = false;
+    }
+
+    // 10. Sync Physical 3D Threshold Exit Gate Portals!
+    while (this.portalPool.length < snap.exitPortals.length) {
+      const group = new THREE.Group();
+      const postMat = createHadesMaterial({
+        baseColor: 0x1e2b3e,
+        shadowColor: 0x070a12,
+        rimColor: 0x00f0ff,
+        rimStrength: 0.75,
+      });
+      const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(16, 108, 16), postMat);
+      leftPillar.position.set(-42, 54, 0);
+      addInkOutline(leftPillar, 1.3);
+      const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(16, 108, 16), postMat);
+      rightPillar.position.set(42, 54, 0);
+      addInkOutline(rightPillar, 1.3);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(108, 16, 20), postMat);
+      lintel.position.set(0, 108, 0);
+      addInkOutline(lintel, 1.3);
+
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(36, 4.5, 10, 28),
+        new THREE.MeshBasicMaterial({
+          color: 0x00f0ff,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      ring.position.set(0, 52, 0);
+
+      const core = new THREE.Mesh(
+        new THREE.CircleGeometry(33, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0xc6ff00,
+          transparent: true,
+          opacity: 0.36,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      core.position.set(0, 52, 0);
+
+      // Face smoothly toward the isometric camera (+1, 0, +1)
+      group.rotation.y = Math.PI * 0.25;
+      group.add(leftPillar, rightPillar, lintel, ring, core);
+      this.dynamicGroup.add(group);
+      this.portalPool.push({ group, ring, core, leftPillar, rightPillar });
+    }
+    for (let i = 0; i < this.portalPool.length; i++) {
+      const pr = this.portalPool[i];
+      if (i < snap.exitPortals.length) {
+        const ep = snap.exitPortals[i];
+        const col = new THREE.Color(ep.accent);
+        pr.group.visible = true;
+        pr.group.position.set(ep.x, 0, ep.y);
+        pr.ring.rotation.z = snap.time * (1.8 + ep.charge * 5.0);
+        const pulse = 1 + Math.sin(snap.time * 4 + i) * 0.06 + ep.charge * 0.22;
+        pr.ring.scale.set(pulse, pulse, 1);
+        pr.core.scale.set(pulse, pulse, 1);
+        (pr.ring.material as THREE.MeshBasicMaterial).color.copy(col);
+        (pr.core.material as THREE.MeshBasicMaterial).color.copy(col);
+        (pr.core.material as THREE.MeshBasicMaterial).opacity = 0.28 + ep.charge * 0.48;
+      } else {
+        pr.group.visible = false;
+      }
+    }
+
+    // 11. Sync 3D Ground AoE Hazard Telegraphs (Mortar blasts / Stalker blink rings)
+    while (this.hazardPool.length < snap.hazards.length) {
+      const group = new THREE.Group();
+      const outer = new THREE.Mesh(
+        new THREE.RingGeometry(0.88, 1.0, 28),
+        new THREE.MeshBasicMaterial({
+          color: 0xff2a55,
+          transparent: true,
+          opacity: 0.92,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      outer.rotation.x = -Math.PI / 2;
+      outer.position.y = 2.6;
+
+      const fill = new THREE.Mesh(
+        new THREE.CircleGeometry(1.0, 28),
+        new THREE.MeshBasicMaterial({
+          color: 0xff2a55,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      fill.rotation.x = -Math.PI / 2;
+      fill.position.y = 2.2;
+
+      group.add(outer, fill);
+      this.dynamicGroup.add(group);
+      this.hazardPool.push({ group, outer, fill });
+    }
+    for (let i = 0; i < this.hazardPool.length; i++) {
+      const hz = this.hazardPool[i];
+      if (i < snap.hazards.length) {
+        const h = snap.hazards[i];
+        hz.group.visible = true;
+        hz.group.position.set(h.x, 0, h.y);
+        hz.outer.scale.set(h.r, h.r, 1);
+        const fillR = Math.max(4, h.r * Math.min(1, h.progress));
+        hz.fill.scale.set(fillR, fillR, 1);
+        const col = new THREE.Color(h.color);
+        (hz.outer.material as THREE.MeshBasicMaterial).color.copy(col);
+        (hz.fill.material as THREE.MeshBasicMaterial).color.copy(col);
+        const flash = h.progress > 0.8 ? 0.55 + Math.sin(snap.time * 36) * 0.25 : 0.2 + h.progress * 0.3;
+        (hz.fill.material as THREE.MeshBasicMaterial).opacity = flash;
+      } else {
+        hz.group.visible = false;
+      }
+    }
+
+    // 12. Sync 3D Optical Sentinel Laser Telegraphs & Firing Beams!
+    while (this.laserPool.length < snap.lasers.length) {
+      const m = new THREE.Mesh(
+        new THREE.CylinderGeometry(1, 1, 1, 8),
+        new THREE.MeshBasicMaterial({
+          color: 0xff2a55,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      this.dynamicGroup.add(m);
+      this.laserPool.push(m);
+    }
+    for (let i = 0; i < this.laserPool.length; i++) {
+      const m = this.laserPool[i];
+      if (i < snap.lasers.length) {
+        const l = snap.lasers[i];
+        const dx = l.x2 - l.x1;
+        const dz = l.y2 - l.y1;
+        const len = Math.hypot(dx, dz) || 1;
+        m.visible = true;
+        m.position.set((l.x1 + l.x2) * 0.5, 34, (l.y1 + l.y2) * 0.5);
+        const radius = l.firing ? l.width * 0.65 : Math.max(1.4, l.width * 0.16);
+        m.scale.set(radius, len, radius);
+        m.rotation.set(0, -Math.atan2(dz, dx), Math.PI / 2);
+        const mat = m.material as THREE.MeshBasicMaterial;
+        mat.color.set(l.firing ? 0xffd500 : l.color);
+        mat.opacity = l.firing ? 0.96 : 0.45 + Math.sin(snap.time * 28) * 0.22;
+      } else {
+        m.visible = false;
+      }
+    }
+
+    // 13. Sync Persistent Floor Scorch / Rubble / Ego Death Burn Decals!
+    while (this.decalPool.length < snap.decals.length) {
+      const m = new THREE.Mesh(
+        new THREE.CircleGeometry(1, 10),
+        new THREE.MeshBasicMaterial({
+          color: 0x05070e,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+        })
+      );
+      m.rotation.x = -Math.PI / 2;
+      this.dynamicGroup.add(m);
+      this.decalPool.push(m);
+    }
+    for (let i = 0; i < this.decalPool.length; i++) {
+      const m = this.decalPool[i];
+      if (i < snap.decals.length) {
+        const d = snap.decals[i];
+        m.visible = true;
+        m.position.set(d.x, 1.15 + (i % 4) * 0.05, d.y);
+        m.rotation.z = d.rot;
+        m.scale.set(d.r, d.r * (d.kind === 'rubble' ? 0.85 : 1.0), 1);
+        const mat = m.material as THREE.MeshBasicMaterial;
+        const fade = Math.min(1, d.life / Math.max(0.01, Math.min(4, d.maxLife)));
+        if (d.kind === 'ego') {
+          mat.color.set(0x3a0b48);
+          mat.opacity = 0.46 * fade;
+        } else if (d.kind === 'rubble') {
+          mat.color.set(0x1b2738);
+          mat.opacity = 0.62 * fade;
+        } else {
+          mat.color.set(0x05060c);
+          mat.opacity = 0.52 * fade;
+        }
+      } else {
+        m.visible = false;
+      }
+    }
+  }
+
+  private drawWorldPlaque(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    wx: number,
+    wy: number,
+    wz: number,
+    title: string,
+    subtitle: string,
+    accent: string,
+    charge = 0
+  ): void {
+    const sp = this.worldToScreen(wx, wy, wz);
+    // Off-screen wayfinder arrow if relic/portal is outside viewport!
+    if (sp.x < 40 || sp.x > w - 40 || sp.y < 68 || sp.y > h - 68) {
+      const cx = Math.max(46, Math.min(w - 46, sp.x));
+      const cy = Math.max(76, Math.min(h - 76, sp.y));
+      const ang = Math.atan2(sp.y - h * 0.5, sp.x - w * 0.5);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(ang);
+      ctx.fillStyle = accent;
+      ctx.strokeStyle = '#07060d';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(15, 0);
+      ctx.lineTo(-9, -10);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-9, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    ctx.save();
+    ctx.translate(sp.x, sp.y);
+    ctx.font = '900 12px "Liberation Sans", sans-serif';
+    const w1 = ctx.measureText(title).width;
+    ctx.font = '800 9.5px "Liberation Sans", sans-serif';
+    const w2 = ctx.measureText(subtitle).width;
+    const bw = Math.max(w1, w2) + 24;
+    const bh = 38;
+
+    ctx.transform(1, 0, -0.1, 1, 0, 0);
+    ctx.fillStyle = '#07060d';
+    ctx.fillRect(-bw * 0.5 + 4, -bh * 0.5 + 4, bw, bh);
+    ctx.fillStyle = '#0d101b';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.fillRect(-bw * 0.5, -bh * 0.5, bw, bh);
+    ctx.strokeRect(-bw * 0.5, -bh * 0.5, bw, bh);
+
+    if (charge > 0.01) {
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(-bw * 0.5 + 2, -bh * 0.5 + 2, (bw - 4) * Math.min(1, charge), bh - 4);
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 12px "Liberation Sans", sans-serif';
+    ctx.fillStyle = accent;
+    ctx.fillText(title, 0, -6);
+    ctx.font = '800 9.5px "Liberation Sans", sans-serif';
+    ctx.fillStyle = '#f6f1e5';
+    ctx.fillText(subtitle, 0, 9);
+    ctx.restore();
   }
 
   private drawOverlay2D(
@@ -912,7 +1863,52 @@ export class GraphicRenderer {
     h: number,
     snap: RenderSnapshot
   ): void {
-    // 1. Diagonal Comic-Slice Lightning Flash on Phase Flip!
+    // 0. Subtle Breakthrough / Ego Ready Edge Vignette + Ego Death 2D Shockwave Flash
+    if (snap.phase === 'breakthrough') {
+      ctx.save();
+      const pulse = snap.threshold >= 99.5 ? 0.36 + Math.sin(snap.time * 12) * 0.16 : 0.24;
+      ctx.strokeStyle = snap.threshold >= 99.5 ? '#ffd500' : '#ff168a';
+      ctx.lineWidth = snap.threshold >= 99.5 ? 8 : 5;
+      ctx.globalAlpha = pulse;
+      ctx.strokeRect(4, 4, w - 8, h - 8);
+      ctx.restore();
+    }
+
+    if (snap.egoWave) {
+      const ew = snap.egoWave;
+      const fade = Math.max(0, 1 - ew.t);
+      const sp = this.worldToScreen(ew.x, 12, ew.y);
+      const edgePt = this.worldToScreen(ew.x + ew.r * 0.707, 12, ew.y - ew.r * 0.707);
+      const screenR = Math.max(24, Math.hypot(edgePt.x - sp.x, edgePt.y - sp.y));
+
+      ctx.save();
+      // Brief white-gold detonation flash at start of Ego Death
+      if (ew.t < 0.24) {
+        ctx.fillStyle = '#ffd500';
+        ctx.globalAlpha = (1 - ew.t / 0.24) * 0.28;
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.translate(sp.x, sp.y);
+      ctx.scale(1, 0.58);
+      // Outer ink shock ring
+      ctx.globalAlpha = fade * 0.92;
+      ctx.strokeStyle = '#07060d';
+      ctx.lineWidth = 14 * fade + 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, screenR, 0, Math.PI * 2);
+      ctx.stroke();
+      // Hot magenta ring
+      ctx.strokeStyle = '#ff168a';
+      ctx.lineWidth = 8 * fade + 2;
+      ctx.stroke();
+      // Blazing gold core ring
+      ctx.strokeStyle = '#ffd500';
+      ctx.lineWidth = 3.5 * fade + 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 1. Diagonal Comic-Slice Lightning Flash on Phase Shift / Ego Death!
     if (snap.flipAnim > 0 && snap.flipAnim < 1) {
       const prog = 1 - Math.pow(1 - snap.flipAnim, 3);
       const seamX =
@@ -934,7 +1930,7 @@ export class GraphicRenderer {
       ctx.strokeStyle = '#07060d';
       ctx.lineWidth = 22;
       ctx.stroke();
-      ctx.strokeStyle = snap.freq === 'hyperspace' ? '#ff2a9d' : '#00f0ff';
+      ctx.strokeStyle = snap.freq === 'hyperspace' ? '#ff2a9d' : '#ffd500';
       ctx.lineWidth = 10;
       ctx.stroke();
       ctx.strokeStyle = '#ffffff';
@@ -943,9 +1939,18 @@ export class GraphicRenderer {
       ctx.restore();
     }
 
-    // 2. Enemy HP Bars, Lucid Tag Indicators & Off-Screen Edge Pointers!
+    // 1B. Floating Graphic-Novel Plaques for In-Arena Boon Relic & Exit Gate Portals!
+    if (snap.rewardRelic) {
+      const rr = snap.rewardRelic;
+      this.drawWorldPlaque(ctx, w, h, rr.x, 108, rr.y, rr.label, rr.sublabel, rr.accent);
+    }
+    for (const ep of snap.exitPortals) {
+      this.drawWorldPlaque(ctx, w, h, ep.x, 146, ep.y, ep.label, ep.sublabel, ep.accent, ep.charge);
+    }
+
+    // 2. Enemy HP Bars, Golden Elite Armor Bars, Stagger Badges & Off-Screen Edge Pointers!
     for (const e of snap.enemies) {
-      const sp = this.worldToScreen(e.x, e.kind === 'boss' ? 115 : 64, e.y);
+      const sp = this.worldToScreen(e.x, e.kind === 'boss' ? 115 : e.isElite ? 76 : 64, e.y);
       // Off-screen directional diamond pointer so you always find remaining enemies on huge maps!
       if (sp.x < 16 || sp.x > w - 16 || sp.y < 60 || sp.y > h - 60) {
         const cx = Math.max(24, Math.min(w - 24, sp.x));
@@ -954,7 +1959,7 @@ export class GraphicRenderer {
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(ang);
-        ctx.fillStyle = e.freq === 'lucid' ? '#00f0ff' : '#ff2a9d';
+        ctx.fillStyle = e.isElite ? '#ffd500' : e.freq === 'lucid' ? '#00f0ff' : '#ff2a9d';
         ctx.strokeStyle = '#07060d';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
@@ -969,12 +1974,44 @@ export class GraphicRenderer {
         continue;
       }
 
-      if (e.kind !== 'boss' && e.hp < e.maxHp) {
-        const bw = 48;
+      const showBar = e.kind !== 'boss' && (e.hp < e.maxHp || e.isElite || e.armor > 0);
+      if (showBar) {
+        const bw = e.isElite ? 62 : 48;
         ctx.fillStyle = '#07060d';
         ctx.fillRect(sp.x - bw * 0.5 - 2, sp.y - 10, bw + 4, 8);
         ctx.fillStyle = e.freq === 'lucid' ? '#00f0ff' : '#ff2a9d';
         ctx.fillRect(sp.x - bw * 0.5, sp.y - 8, bw * Math.max(0, e.hp / e.maxHp), 4);
+
+        // Golden Aegis Armor Bar above HP bar!
+        if (e.maxArmor > 0 && e.armor > 0) {
+          ctx.fillStyle = '#07060d';
+          ctx.fillRect(sp.x - bw * 0.5 - 2, sp.y - 19, bw + 4, 7);
+          ctx.fillStyle = '#ffd500';
+          ctx.fillRect(sp.x - bw * 0.5, sp.y - 17, bw * Math.max(0, e.armor / e.maxArmor), 3.5);
+        }
+
+        if (e.staggerTimer > 0) {
+          ctx.save();
+          ctx.font = '900 9.5px "Liberation Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#ffd500';
+          ctx.strokeStyle = '#07060d';
+          ctx.lineWidth = 2.5;
+          ctx.strokeText('STAGGERED!', sp.x, sp.y - 23);
+          ctx.fillText('STAGGERED!', sp.x, sp.y - 23);
+          ctx.restore();
+        } else if (e.isElite) {
+          ctx.save();
+          ctx.font = '900 9px "Liberation Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = e.armor > 0 ? '#ffd500' : '#ff2a9d';
+          ctx.strokeStyle = '#07060d';
+          ctx.lineWidth = 2.5;
+          const badgeY = e.armor > 0 ? sp.y - 24 : sp.y - 16;
+          ctx.strokeText('★ ELITE', sp.x, badgeY);
+          ctx.fillText('★ ELITE', sp.x, badgeY);
+          ctx.restore();
+        }
       }
 
       if (e.tags > 0) {
@@ -984,11 +2021,40 @@ export class GraphicRenderer {
           ctx.strokeStyle = '#07060d';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(tx, sp.y - 18, 5, 0, Math.PI * 2);
+          ctx.arc(tx, sp.y - (e.isElite ? 34 : 18), 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
       }
+    }
+
+    // 2B. Kinetic tapered motion-streak trails behind fast-moving projectiles!
+    for (const b of snap.bullets) {
+      if (b.trail.length < 2) continue;
+      const strokeCol = b.fromPlayer
+        ? b.isPrismRay
+          ? '#ffd500'
+          : snap.phase === 'breakthrough'
+          ? '#ff2a9d'
+          : '#00f0ff'
+        : b.freq === 'lucid'
+        ? '#ff9e2c'
+        : '#ff168a';
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let t = 1; t < b.trail.length; t++) {
+        const p0 = this.worldToScreen(b.trail[t - 1].x, 24, b.trail[t - 1].y);
+        const p1 = this.worldToScreen(b.trail[t].x, 24, b.trail[t].y);
+        const frac = t / b.trail.length;
+        ctx.globalAlpha = frac * 0.52;
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = Math.max(1.5, b.r * 0.65 * frac);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // 3. 2D Comic Sparks & Ink Splatters projected from 3D world!

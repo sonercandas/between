@@ -19,6 +19,18 @@
   background-size: 14px 14px;
   background-position: 0 0, 7px 7px;
   backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.prog-overlay.prog-open {
+  opacity: 1;
+}
+
+.prog-overlay.prog-closing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease-in;
 }
 
 .prog-shell {
@@ -35,6 +47,17 @@
   flex-direction: column;
   gap: 10px;
   overflow: hidden;
+  transform: translateY(18px) scale(0.95);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.prog-overlay.prog-open .prog-shell {
+  transform: translateY(0) scale(1);
+}
+
+.prog-overlay.prog-closing .prog-shell {
+  transform: translateY(12px) scale(0.96);
+  transition: transform 0.18s ease-in;
 }
 
 /* HEADER BAR */
@@ -503,6 +526,182 @@
   color: #0b0b10;
 }
 
+/* ARSENAL WEAPON SELECTOR */
+.sanc-arsenal {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sanc-arsenal-hdr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sanc-arsenal-title {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  background: #0b0b10;
+  color: #fffaf0;
+  padding: 2px 8px;
+  transform: skewX(-6deg);
+}
+
+.sanc-arsenal-sub {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #2f3242;
+}
+
+.sanc-weapon-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sanc-weapon-card {
+  position: relative;
+  appearance: none;
+  font-family: inherit;
+  text-align: left;
+  background: #fffaf0;
+  color: #0b0b10;
+  border: 3px solid #0b0b10;
+  box-shadow: 4px 4px 0 #0b0b10;
+  padding: 7px 9px 7px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.1s ease;
+}
+
+.sanc-weapon-card:hover:not(:disabled),
+.sanc-weapon-card:focus-visible:not(:disabled) {
+  outline: none;
+  transform: translate(-1px, -2px);
+  box-shadow: 6px 6px 0 #0b0b10;
+  background: #ffffff;
+}
+
+.sanc-weapon-card:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 2px 2px 0 #0b0b10;
+}
+
+.sanc-weapon-card.is-equipped {
+  background: #0b0b10;
+  color: #fffaf0;
+  box-shadow: 4px 4px 0 var(--wpn-accent, #00e5ff);
+}
+
+.sanc-weapon-card.is-equipped:hover,
+.sanc-weapon-card.is-equipped:focus-visible {
+  background: #141520;
+  box-shadow: 5px 5px 0 var(--wpn-accent, #00e5ff);
+}
+
+.sanc-weapon-card.is-locked:not(.can-afford) {
+  background: #e6dfd0;
+  color: #3f4254;
+  box-shadow: 2px 2px 0 #0b0b10;
+  cursor: not-allowed;
+}
+
+.sanc-weapon-card.is-locked.can-afford {
+  background: #f4ffd6;
+}
+
+.sanc-weapon-accent {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  background: var(--wpn-accent, #00e5ff);
+  border-right: 2px solid #0b0b10;
+}
+
+.sanc-weapon-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.sanc-weapon-name {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sanc-weapon-pill {
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border: 2px solid #0b0b10;
+  background: #ffffff;
+  color: #0b0b10;
+  transform: skewX(-6deg);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sanc-weapon-card.is-equipped .sanc-weapon-pill {
+  background: var(--wpn-accent, #00e5ff);
+  color: #0b0b10;
+  border-color: var(--wpn-accent, #00e5ff);
+}
+
+.sanc-weapon-card.is-locked.can-afford .sanc-weapon-pill {
+  background: #c6ff00;
+  color: #0b0b10;
+}
+
+.sanc-weapon-card.is-locked:not(.can-afford) .sanc-weapon-pill {
+  background: #d5cdbc;
+  color: #4f5266;
+}
+
+.sanc-weapon-tag {
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  color: #2f3242;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sanc-weapon-card.is-equipped .sanc-weapon-tag {
+  color: var(--wpn-accent, #00e5ff);
+}
+
+.sanc-weapon-summary {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #252736;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sanc-weapon-card.is-equipped .sanc-weapon-summary {
+  color: #d7dbe8;
+}
+
 .sanc-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -809,6 +1008,61 @@
 
   .sanc-stat b {
     font-size: 10.5px;
+  }
+
+  .sanc-arsenal {
+    gap: 3px;
+  }
+
+  .sanc-arsenal-hdr {
+    gap: 6px;
+  }
+
+  .sanc-arsenal-title {
+    font-size: 7.5px;
+    padding: 1px 6px;
+  }
+
+  .sanc-arsenal-sub {
+    font-size: 7.5px;
+  }
+
+  .sanc-weapon-row {
+    gap: 6px;
+  }
+
+  .sanc-weapon-card {
+    padding: 4px 6px 4px 10px;
+    gap: 2px;
+    border-width: 2.5px;
+    box-shadow: 3px 3px 0 #0b0b10;
+  }
+
+  .sanc-weapon-card.is-equipped {
+    box-shadow: 3px 3px 0 var(--wpn-accent, #00e5ff);
+  }
+
+  .sanc-weapon-accent {
+    width: 5px;
+    border-right-width: 1.5px;
+  }
+
+  .sanc-weapon-name {
+    font-size: 9px;
+  }
+
+  .sanc-weapon-pill {
+    font-size: 7px;
+    padding: 1px 4px;
+    border-width: 1.5px;
+  }
+
+  .sanc-weapon-tag {
+    font-size: 7.5px;
+  }
+
+  .sanc-weapon-summary {
+    display: none;
   }
 
   .sanc-grid {

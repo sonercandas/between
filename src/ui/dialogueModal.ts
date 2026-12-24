@@ -4,12 +4,12 @@ import { getPortraitSvg } from './comicPortraits';
 
 const BOON_TITLES: Record<string, string> = {
   synaptic_edge: 'SYNAPTIC EDGE',
-  phase_detonation: 'PHASE DETONATION',
+  ego_cascade: 'EGO CASCADE',
   surgical_excision: 'SURGICAL EXCISION',
-  hyper_nova: 'HYPER NOVA',
+  breakthrough_nova: 'BREAKTHROUGH NOVA',
   void_step: 'VOID STEP',
   serotonin_surge: 'SEROTONIN SURGE',
-  gravity_scalpel: 'GRAVITY SCALPEL',
+  lucid_anchor: 'LUCID ANCHOR',
 };
 
 function formatBoonName(id: string): string {

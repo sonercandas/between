@@ -7,6 +7,7 @@ import {
   buildIntroLog,
   buildMachineElfEncounter,
   buildMantisEncounter,
+  buildSanctumEncounter,
 } from './data/entities';
 import {
   BoonDef,
@@ -14,6 +15,8 @@ import {
   MetaSave,
   PatronId,
   RunBuild,
+  WEAPONS,
+  WeaponId,
   computeCombatModifiers,
   createInitialRunBuild,
   getBoonById,
@@ -21,7 +24,7 @@ import {
   loadMetaSave,
   saveMetaSave,
 } from './data/roguelikeProgression';
-import { CombatEngine, HudState } from './game/combatEngine';
+import { ChamberMode, CombatEngine, ExitPortalSpec, HudState } from './game/combatEngine';
 import { openBoonModal } from './ui/boonModal';
 import { openDialogueModal } from './ui/dialogueModal';
 import { openSanctuaryModal } from './ui/sanctuaryModal';
@@ -36,17 +39,35 @@ const bossFillEl = document.getElementById('boss-fill')!;
 
 const barHp = document.getElementById('bar-hp')!;
 const valHp = document.getElementById('val-hp')!;
+const barThresh = document.getElementById('bar-thresh')!;
+const valThresh = document.getElementById('val-thresh')!;
 const hudChap = document.getElementById('hud-chap')!;
 const hudRoom = document.getElementById('hud-room')!;
 const hudWave = document.getElementById('hud-wave')!;
 const hudSync = document.getElementById('hud-sync')!;
-const hudFreq = document.getElementById('hud-freq')!;
 const hudTraces = document.getElementById('hud-traces')!;
-const flipCdMask = document.getElementById('flip-cd-mask')!;
-const hudFlipChip = document.getElementById('hud-flip-chip')!;
+const hudSlashChip = document.getElementById('hud-slash-chip')!;
+const comboPipsEl = document.getElementById('combo-pips')!;
+const slashWeaponLabelEl = document.getElementById('slash-weapon-label')!;
+const egoChargeFill = document.getElementById('ego-charge-fill')!;
+const egoChipLabel = document.getElementById('ego-chip-label')!;
+const hudEgoChip = document.getElementById('hud-ego-chip')!;
+const hudCastChip = document.getElementById('hud-cast-chip')!;
+const castChargesEl = document.getElementById('cast-charges')!;
+const tCastBtn = document.getElementById('t-cast')!;
+const tCastChargesEl = document.getElementById('t-cast-charges')!;
+const tEgoBtn = document.getElementById('t-ego')!;
+const tEgoFill = document.getElementById('t-ego-fill')!;
+const tEgoLabel = document.getElementById('t-ego-label')!;
+
+const chamberCurtain = document.getElementById('chamber-curtain')!;
+const ccKicker = document.getElementById('cc-kicker')!;
+const ccTitle = document.getElementById('cc-title')!;
+const ccSub = document.getElementById('cc-sub')!;
 
 const titleOverlay = document.getElementById('title-overlay')!;
 const titleTracesEl = document.getElementById('title-traces')!;
+const titleWeaponStrip = document.getElementById('title-weapon-strip')!;
 const modalOverlay = document.getElementById('modal-overlay')!;
 const touchLayer = document.getElementById('touch-layer')!;
 
@@ -65,16 +86,56 @@ let runBuild: RunBuild = createInitialRunBuild(meta);
 let runSeed = Date.now() & 0xffffff;
 let pathIndex = 0;
 let runTraces = 0;
-let runDrops = 0;
+let runEgoDeaths = 0;
 let inRun = false;
+let transitioning = false;
+let pendingRouteBonus: 'none' | 'heal' | 'traces' = 'none';
 let touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+function renderTitleWeaponStrip(): void {
+  if (!titleWeaponStrip) return;
+  titleWeaponStrip.innerHTML = '';
+  for (const w of WEAPONS) {
+    const unlocked = meta.unlockedWeapons.includes(w.id);
+    const active = meta.selectedWeapon === w.id;
+    const btn = document.createElement('button');
+    btn.className = `tw-btn${active ? ' active' : ''}${!unlocked ? ' locked' : ''}`;
+    btn.innerHTML = `
+      <span class="tw-head">
+        <span>${w.name}</span>
+        <span class="tw-tag">${active ? 'EQUIPPED' : unlocked ? 'READY' : `◈ ${w.unlockCost}`}</span>
+      </span>
+      <span class="tw-sub">${w.tag}</span>
+    `;
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      if (unlocked) {
+        meta.selectedWeapon = w.id;
+        saveMetaSave(meta);
+        audio.sfxWeaponEquip();
+        refreshTitleTraces();
+      } else if (meta.traces >= w.unlockCost) {
+        meta.traces -= w.unlockCost;
+        meta.unlockedWeapons.push(w.id);
+        meta.selectedWeapon = w.id;
+        saveMetaSave(meta);
+        audio.sfxWeaponEquip();
+        refreshTitleTraces();
+      } else {
+        audio.sfxUi(false);
+      }
+    });
+    titleWeaponStrip.appendChild(btn);
+  }
+}
 
 function refreshTitleTraces(): void {
   titleTracesEl.textContent = `◈ ${meta.traces} TRACES`;
+  renderTitleWeaponStrip();
 }
 
 function renderLoadoutPips(): void {
-  const slots: BoonSlot[] = ['slash', 'cast', 'flip', 'dash'];
+  const slots: BoonSlot[] = ['slash', 'cast', 'ego', 'dash'];
   for (const slot of slots) {
     const el = document.getElementById(`pips-${slot}`);
     if (!el) continue;
@@ -87,7 +148,7 @@ function renderLoadoutPips(): void {
     const cap = Math.min(6, totalRanks);
     for (let i = 0; i < cap; i++) {
       const pip = document.createElement('span');
-      pip.className = slot === 'flip' ? 'vc-pip hyper' : 'vc-pip';
+      pip.className = slot === 'ego' ? 'vc-pip hyper' : 'vc-pip';
       el.appendChild(pip);
     }
   }
@@ -97,16 +158,64 @@ function updateHud(hud: HudState): void {
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   barHp.style.width = `${hpPct}%`;
   valHp.textContent = `HP ${hud.hp} / ${hud.maxHp}${hud.deathDefianceLeft > 0 ? ' · ✦' : ''}`;
-  hudChap.textContent = 'CH. I';
-  hudRoom.textContent = hud.stageName;
-  hudWave.textContent = hud.bossName ? 'BOSS' : `WAVE ${hud.waveIndex}/${hud.waveCount}`;
+
+  // 3-Hit Combo Pips + Active Weapon Name on LMB chip!
+  comboPipsEl.textContent = hud.comboStep === 3 ? '●●★' : hud.comboStep === 2 ? '●●○' : '●○○';
+  slashWeaponLabelEl.textContent =
+    hud.weaponId === 'daggers'
+      ? 'TWIN-DAGGERS'
+      : hud.weaponId === 'scythe'
+      ? 'SCYTHE'
+      : 'PRISM BLADE';
+  hudSlashChip.classList.toggle('combo-finisher', hud.comboStep === 3);
+
+  const castDots =
+    '◈'.repeat(Math.max(0, hud.castCharges)) +
+    '◇'.repeat(Math.max(0, hud.maxCastCharges - hud.castCharges));
+  castChargesEl.textContent = castDots;
+  tCastChargesEl.textContent = castDots;
+  hudCastChip.classList.toggle('cast-empty', hud.castCharges <= 0);
+  tCastBtn.classList.toggle('cast-empty', hud.castCharges <= 0);
+
+  const tPct = Math.max(0, Math.min(100, Math.round(hud.threshold)));
+  barThresh.style.width = `${tPct}%`;
+  const holdSecs = (hud.egoHoldRatio * 5.5).toFixed(1);
+  const phaseLabel = hud.egoReady
+    ? `✦ EGO DEATH · ${holdSecs}s`
+    : hud.phase === 'breakthrough'
+    ? `BREAKTHROUGH · ${tPct}%`
+    : hud.phase === 'crossing'
+    ? `CROSSING · ${tPct}%`
+    : `BASELINE · ${tPct}%`;
+  valThresh.textContent = phaseLabel;
+
+  egoChargeFill.style.height = `${tPct}%`;
+  egoChipLabel.textContent = hud.egoReady ? `✦ EGO (${holdSecs}s)` : `✦ EGO ${tPct}%`;
+  hudEgoChip.classList.toggle('ready', hud.egoReady);
+
+  tEgoFill.style.width = `${tPct}%`;
+  tEgoLabel.textContent = hud.egoReady ? '✦ EGO DEATH!!' : `✦ EGO ${tPct}%`;
+  tEgoBtn.classList.toggle('ready', hud.egoReady);
+
+  const curNode = CHAPTER_1_PATH[pathIndex];
+  hudChap.textContent = `CH. I · ${pathIndex + 1}/${CHAPTER_1_PATH.length}`;
+  hudRoom.textContent = curNode ? curNode.title : hud.stageName;
+  hudWave.textContent = hud.bossName
+    ? curNode?.type === 'miniboss'
+      ? 'MID-BOSS'
+      : 'GUARDIAN'
+    : hud.waveCount === 0
+    ? 'SANCTUM'
+    : `WAVE ${hud.waveIndex}/${hud.waveCount}`;
   hudSync.textContent = `SYNC ×${hud.syncMult.toFixed(1)}`;
-  hudFreq.textContent = hud.freq === 'lucid' ? 'LUCID' : 'HYPERSPACE';
   hudTraces.textContent = `◈ ${meta.traces + runTraces + hud.traces}`;
-  flipCdMask.style.height = `${Math.round(hud.flipCooldownRatio * 100)}%`;
 
   document.body.classList.toggle('freq-lucid', hud.freq === 'lucid');
   document.body.classList.toggle('freq-hyperspace', hud.freq === 'hyperspace');
+  document.body.classList.toggle('phase-baseline', hud.phase === 'baseline');
+  document.body.classList.toggle('phase-crossing', hud.phase === 'crossing');
+  document.body.classList.toggle('phase-breakthrough', hud.phase === 'breakthrough');
+  document.body.classList.toggle('ego-ready', hud.egoReady);
 
   if (hud.bossName) {
     bossBar.classList.remove('hidden');
@@ -117,48 +226,175 @@ function updateHud(hud: HudState): void {
   }
 }
 
+function transitionWithCurtain(
+  kicker: string,
+  title: string,
+  subtitle: string,
+  onMidpoint: () => void,
+  onFinished?: () => void
+): void {
+  if (transitioning) return;
+  transitioning = true;
+  engine.setPaused(true);
+
+  ccKicker.textContent = kicker;
+  ccTitle.textContent = title;
+  ccSub.textContent = subtitle;
+  chamberCurtain.classList.add('visible');
+
+  window.setTimeout(() => {
+    onMidpoint();
+    window.setTimeout(() => {
+      chamberCurtain.classList.remove('visible');
+      window.setTimeout(() => {
+        transitioning = false;
+        if (onFinished) onFinished();
+      }, 360);
+    }, 620);
+  }, 420);
+}
+
+function openNextPortals(): void {
+  const next = CHAPTER_1_PATH[pathIndex + 1];
+  if (!next) {
+    showRunSummary(true);
+    return;
+  }
+
+  const specs: ExitPortalSpec[] = [];
+  if (next.type === 'combat') {
+    const mods = computeCombatModifiers(runBuild, meta);
+    const injured = engine.getPlayerHp() < mods.maxHp * 0.85;
+    specs.push({
+      id: 'route_standard',
+      label: `✦ ${next.title}`,
+      sublabel: 'STANDARD THRESHOLD · +PATRON BOON',
+      accent: '#00e5ff',
+    });
+    specs.push(
+      injured
+        ? {
+            id: 'route_heal',
+            label: `♥ RECOVERY ROUTE`,
+            sublabel: `${next.title} · +30 HP ON ENTRY`,
+            accent: '#34f5a8',
+          }
+        : {
+            id: 'route_traces',
+            label: `◈ TRACE VAULT ROUTE`,
+            sublabel: `${next.title} · +35 TRACES ON ENTRY`,
+            accent: '#ffd500',
+          }
+    );
+  } else if (next.type === 'mantis') {
+    specs.push({
+      id: 'route_standard',
+      label: '☤ OBSERVATION SLIT 04',
+      sublabel: 'MANTIS LAB OBSERVER ENCOUNTER',
+      accent: '#34f5a8',
+    });
+  } else if (next.type === 'elf') {
+    specs.push({
+      id: 'route_standard',
+      label: '✦ CHRYSANTHEMUM FOLD',
+      sublabel: 'MACHINE ELF SIGNAL DETECTED',
+      accent: '#ff168a',
+    });
+  } else if (next.type === 'miniboss') {
+    specs.push({
+      id: 'route_standard',
+      label: '⚠ MID-BOSS GATE',
+      sublabel: 'THE CALIBRATOR · HIGH-TIER BOON',
+      accent: '#ffd500',
+    });
+  } else if (next.type === 'sanctum') {
+    specs.push({
+      id: 'route_standard',
+      label: '♥ THRESHOLD SANCTUM',
+      sublabel: 'RESTORE & PREPARE BEFORE GUARDIAN',
+      accent: '#34f5a8',
+    });
+  } else if (next.type === 'boss') {
+    specs.push({
+      id: 'route_standard',
+      label: '⚠ GUARDIAN GATE',
+      sublabel: 'CHAPTER I BOSS · THE DEFAULT MODE',
+      accent: '#ff168a',
+    });
+  }
+
+  engine.setPaused(false);
+  audio.setMusicMode('explore');
+  engine.openExitPortals(specs);
+}
+
 const engine = new CombatEngine(canvas, {
   onHudUpdate: updateHud,
-  onChamberCleared: ({ tracesEarned, realityDrops }) => {
+  onRelicClaimed: ({ tracesEarned, egoDeaths, kind }) => {
     runTraces += tracesEarned;
-    runDrops += realityDrops;
+    runEgoDeaths += egoDeaths;
     meta.traces += tracesEarned;
-    meta.totalRealityDrops += realityDrops;
+    meta.totalEgoDeaths += egoDeaths;
     meta.bestChamber = Math.max(meta.bestChamber, pathIndex + 1);
     saveMetaSave(meta);
     refreshTitleTraces();
 
-    const node = CHAPTER_1_PATH[pathIndex];
-    if (node.type === 'boss') {
-      meta.victories += 1;
-      saveMetaSave(meta);
-      showRunSummary(true);
+    engine.setPaused(true);
+
+    if (kind === 'fountain') {
+      // Calm Sanctum Healing Fountain + Pre-Boss Threshold Log
+      audio.setMusicMode('entity');
+      openDialogueModal(buildSanctumEncounter(), (choice) => {
+        applyDialogueChoice(choice);
+        openNextPortals();
+      });
       return;
     }
 
-    // Within-Run Roguelike Boon Draft after clearing a combat chamber!
-    engine.setPaused(true);
+    // Physical Boon Relic Claimed -> Draft a Boon, then open physical 3D Exit Portals!
     audio.setMusicMode('explore');
-    const patronBias: PatronId = pathIndex === 0 ? 'log' : 'mantis';
+    const node = CHAPTER_1_PATH[pathIndex];
+    const patronBias: PatronId =
+      node?.type === 'miniboss' ? 'elf' : pathIndex % 2 === 0 ? 'log' : 'mantis';
     openBoonModal({
       build: runBuild,
-      title: 'CHAMBER CLEARED · SELECT A BOON',
-      subtitle: `+${tracesEarned} TRACES COLLECTED · CHOOSE ONE UPGRADE FOR THIS RUN`,
+      title:
+        node?.type === 'miniboss'
+          ? 'SENTINEL DEFEATED · SELECT RARE BOON'
+          : 'RELIC CLAIMED · SELECT A BOON',
+      subtitle: `+${tracesEarned} TRACES BANKED · CHOOSE ONE UPGRADE, THEN STEP THROUGH A GATE`,
       patronBias,
       onPick: (boon: BoonDef) => {
         audio.sfxUi(true);
         grantBoon(runBuild, boon.id);
         renderLoadoutPips();
         engine.applyModifiers(computeCombatModifiers(runBuild, meta));
-        advancePath();
+        openNextPortals();
       },
     });
   },
-  onPlayerDefeated: ({ tracesEarned, realityDrops }) => {
+  onPortalEntered: (portalId: string) => {
+    pendingRouteBonus =
+      portalId === 'route_heal' ? 'heal' : portalId === 'route_traces' ? 'traces' : 'none';
+    advancePath();
+  },
+  onBossDefeated: ({ tracesEarned, egoDeaths }) => {
     runTraces += tracesEarned;
-    runDrops += realityDrops;
+    runEgoDeaths += egoDeaths;
     meta.traces += tracesEarned;
-    meta.totalRealityDrops += realityDrops;
+    meta.totalEgoDeaths += egoDeaths;
+    meta.bestChamber = CHAPTER_1_PATH.length;
+    meta.victories += 1;
+    saveMetaSave(meta);
+    refreshTitleTraces();
+    audio.setMusicMode('explore');
+    showRunSummary(true);
+  },
+  onPlayerDefeated: ({ tracesEarned, egoDeaths }) => {
+    runTraces += tracesEarned;
+    runEgoDeaths += egoDeaths;
+    meta.traces += tracesEarned;
+    meta.totalEgoDeaths += egoDeaths;
     saveMetaSave(meta);
     refreshTitleTraces();
     audio.setMusicMode('title');
@@ -175,7 +411,8 @@ function startNewRun(): void {
   runSeed = (Date.now() ^ Math.floor(Math.random() * 1e6)) >>> 0;
   pathIndex = 0;
   runTraces = 0;
-  runDrops = 0;
+  runEgoDeaths = 0;
+  pendingRouteBonus = 'none';
   runBuild = createInitialRunBuild(meta);
   meta.runsPlayed += 1;
   saveMetaSave(meta);
@@ -191,21 +428,18 @@ function startNewRun(): void {
   engine.initRun(mods);
   renderLoadoutPips();
 
-  // Brief intro log on first run, otherwise jump straight into Chamber 1!
+  const first = CHAPTER_1_PATH[0];
   if (meta.runsPlayed === 1) {
+    engine.loadChamber(0, runSeed, 'combat', first.waves ?? 2, mods);
     engine.setPaused(true);
     audio.setMusicMode('entity');
-    // Load chamber backdrop immediately so the live arena renders behind dialogue!
-    const first = CHAPTER_1_PATH[0];
-    engine.loadChamber(0, runSeed, false, first.waves ?? 2, mods);
-    engine.setPaused(true);
     openDialogueModal(buildIntroLog(), (choice) => {
       applyDialogueChoice(choice);
       audio.setMusicMode('combat');
       engine.setPaused(false);
     });
   } else {
-    enterCurrentChamber();
+    enterCurrentChamber(true);
   }
 }
 
@@ -215,30 +449,69 @@ function advancePath(): void {
     showRunSummary(true);
     return;
   }
-  enterCurrentChamber();
+  enterCurrentChamber(true);
 }
 
-function enterCurrentChamber(): void {
+function enterCurrentChamber(withCurtain = true): void {
   const node = CHAPTER_1_PATH[pathIndex];
   const mods = computeCombatModifiers(runBuild, meta);
+  const kicker = `CHAPTER I · CHAMBER ${pathIndex + 1} OF ${CHAPTER_1_PATH.length}`;
 
-  if (node.type === 'mantis' || node.type === 'elf') {
+  const loadNow = () => {
+    if (node.type === 'mantis' || node.type === 'elf') {
+      // Load calm quiet arena backdrop underneath the entity encounter!
+      engine.loadChamber(pathIndex, runSeed, 'calm', 0, mods);
+      engine.setPaused(true);
+      audio.setMusicMode('entity');
+      return;
+    }
+
+    const mode: ChamberMode =
+      node.type === 'boss'
+        ? 'boss'
+        : node.type === 'miniboss'
+        ? 'miniboss'
+        : node.type === 'sanctum'
+        ? 'sanctum'
+        : 'combat';
+
+    audio.setMusicMode(mode === 'boss' || mode === 'miniboss' ? 'boss' : mode === 'sanctum' ? 'explore' : 'combat');
+    engine.loadChamber(pathIndex, runSeed, mode, node.waves ?? 3, mods);
     engine.setPaused(true);
-    audio.setMusicMode('entity');
-    const enc =
-      node.type === 'mantis'
-        ? buildMantisEncounter()
-        : buildMachineElfEncounter(Math.random() < 0.45);
-    openDialogueModal(enc, (choice) => {
-      applyDialogueChoice(choice);
-      advancePath();
-    });
-    return;
-  }
 
-  const isBoss = node.type === 'boss';
-  audio.setMusicMode(isBoss ? 'boss' : 'combat');
-  engine.loadChamber(pathIndex, runSeed, isBoss, node.waves ?? 2, mods);
+    // Apply chosen portal route entry reward cleanly!
+    if (pendingRouteBonus === 'heal') {
+      engine.healPlayer(30);
+    } else if (pendingRouteBonus === 'traces') {
+      runTraces += 35;
+      meta.traces += 35;
+      saveMetaSave(meta);
+      refreshTitleTraces();
+    }
+    pendingRouteBonus = 'none';
+  };
+
+  const afterCurtain = () => {
+    if (node.type === 'mantis' || node.type === 'elf') {
+      const enc =
+        node.type === 'mantis'
+          ? buildMantisEncounter()
+          : buildMachineElfEncounter(Math.random() < 0.45);
+      openDialogueModal(enc, (choice) => {
+        applyDialogueChoice(choice);
+        openNextPortals();
+      });
+    } else {
+      engine.setPaused(false);
+    }
+  };
+
+  if (withCurtain) {
+    transitionWithCurtain(kicker, node.title, node.subtitle, loadNow, afterCurtain);
+  } else {
+    loadNow();
+    afterCurtain();
+  }
 }
 
 function applyDialogueChoice(choice: DialogueChoice): void {
@@ -284,7 +557,7 @@ function showRunSummary(victory: boolean): void {
       </p>
       <div class="zm-stats">
         <div class="zm-stat"><small>TRACES BANKED</small><b>+${runTraces} (◈ ${meta.traces})</b></div>
-        <div class="zm-stat"><small>REALITY DROPS</small><b>${runDrops}</b></div>
+        <div class="zm-stat"><small>EGO DEATHS</small><b>${runEgoDeaths}</b></div>
         <div class="zm-stat"><small>BOON RANKS</small><b>${boonCount}</b></div>
         <div class="zm-stat"><small>THESIS LEAN</small><b style="font-size:13px">${lean}</b></div>
       </div>
@@ -448,11 +721,11 @@ btnMute.addEventListener('click', () => {
   btnMute.textContent = m ? '✕' : '♪';
 });
 
-hudFlipChip.addEventListener('click', () => {
-  engine.triggerFlip();
+hudEgoChip.addEventListener('click', () => {
+  engine.triggerEgoDeath();
 });
 
-// Touch Controls Wiring (Twin-input virtual stick + Hold-to-attack Slash/Cast + Flip/Dash)
+// Touch Controls Wiring (Twin-input virtual stick + Hold-to-attack Slash/Cast + Ego Death/Dash)
 const stickZone = document.getElementById('stick-zone')!;
 const stickKnob = document.getElementById('stick-knob')!;
 let stickPointerId: number | null = null;
@@ -519,7 +792,7 @@ function bindHoldButton(id: string, fn: () => void, intervalMs = 110): void {
   el.addEventListener('pointerleave', stop);
 }
 
-bindHoldButton('t-flip', () => engine.triggerFlip(), 0);
+bindHoldButton('t-ego', () => engine.triggerEgoDeath(), 0);
 bindHoldButton('t-slash', () => engine.triggerSlash(), 110);
 bindHoldButton('t-cast', () => engine.triggerCast(), 140);
 bindHoldButton('t-dash', () => engine.triggerDash(), 0);
@@ -527,12 +800,33 @@ syncTouchUI();
 
 // Expose debug/inspection hooks on window for automated Playwright verification
 (window as unknown as Record<string, unknown>).__BETWEEN__ = {
-  flip: () => engine.triggerFlip(),
+  setThreshold: (val: number) => engine.debugSetThreshold(val),
+  egoDeath: () => engine.triggerEgoDeath(),
+  spawnRelicDemo: () => engine.debugClearAndSpawnRelic(),
+  showcasePremium: () => engine.debugShowcasePremium(),
+  setWeapon: (id: WeaponId) => {
+    if (!meta.unlockedWeapons.includes(id)) {
+      meta.unlockedWeapons.push(id);
+    }
+    meta.selectedWeapon = id;
+    engine.debugSetWeapon(id);
+  },
+  triggerFinisher: () => engine.debugTriggerFinisher(),
+  openPortalsDemo: () => openNextPortals(),
+  showCurtainDemo: () => {
+    ccKicker.textContent = 'CHAPTER I · CHAMBER 5 OF 10';
+    ccTitle.textContent = 'THE CALIBRATOR';
+    ccSub.textContent = 'Mid-Biome Sentinel · Surgical Containment';
+    chamberCurtain.classList.add('visible');
+  },
+  hideCurtainDemo: () => {
+    chamberCurtain.classList.remove('visible');
+  },
   openBoonDemo: () =>
     openBoonModal({
       build: runBuild,
-      title: 'CHAMBER CLEARED · SELECT A BOON',
-      subtitle: 'CHOOSE ONE UPGRADE FOR THIS RUN',
+      title: 'RELIC CLAIMED · SELECT A BOON',
+      subtitle: 'CHOOSE ONE UPGRADE, THEN STEP THROUGH A GATE',
       onPick: (b) => {
         grantBoon(runBuild, b.id);
         renderLoadoutPips();
@@ -549,8 +843,8 @@ syncTouchUI();
       },
       onClose: () => {},
     }),
-  loadArchetype: (idx: number, isBoss = false) => {
-    engine.loadChamber(idx, 4242, isBoss, 2, computeCombatModifiers(runBuild, meta));
+  loadArchetype: (idx: number, mode: ChamberMode = 'combat') => {
+    engine.loadChamber(idx, 4242, mode, 3, computeCombatModifiers(runBuild, meta));
   },
 };
 

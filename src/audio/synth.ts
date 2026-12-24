@@ -92,6 +92,7 @@ export class AudioEngine {
   private delayFbL: GainNode | null = null;
   private delayFbR: GainNode | null = null;
   private shimmerGain: GainNode | null = null;
+  private hyperPadBus: GainNode | null = null;
 
   // Track mix buses
   private padBus: GainNode | null = null;
@@ -245,6 +246,15 @@ export class AudioEngine {
 
     this.padBus.connect(this.musicDry);
     this.padBus.connect(this.musicReverbSend);
+    this.padBus.connect(shimmerHp);
+
+    // Hyperspace Breakthrough choral upper-octave fifth harmonic layer
+    this.hyperPadBus = ctx.createGain();
+    this.hyperPadBus.gain.value = 0.0;
+    this.hyperPadBus.connect(this.musicDry);
+    this.hyperPadBus.connect(this.musicReverbSend);
+    this.hyperPadBus.connect(this.delaySend);
+    this.hyperPadBus.connect(shimmerHp);
 
     this.drumBus.connect(this.musicDry);
 
@@ -403,7 +413,11 @@ export class AudioEngine {
     }
 
     if (this.shimmerGain) {
-      this.shimmerGain.gain.setTargetAtTime(isHyper ? 0.28 : 0.0, now, 0.16);
+      this.shimmerGain.gain.setTargetAtTime(isHyper ? 0.34 : 0.0, now, 0.16);
+    }
+
+    if (this.hyperPadBus) {
+      this.hyperPadBus.gain.setTargetAtTime(isHyper ? 0.42 : 0.0, now, 0.22);
     }
   }
 
@@ -657,6 +671,47 @@ export class AudioEngine {
       o1.stop(time + dur + 0.6);
       o2.stop(time + dur + 0.6);
     }
+
+    // Ethereal upper-octave fifth harmonic choral shimmer (audible in Hyperspace Breakthrough)
+    if (this.hyperPadBus && notes.length > 0) {
+      const root = notes[0] * pitchShift;
+      const top = notes[Math.min(2, notes.length - 1)] * pitchShift;
+      const choirTones = [
+        { freq: root * 3.0, detune: -6, amp: 0.075, type: 'sine' as OscillatorType },     // Octave + fifth
+        { freq: root * 3.0, detune: 6, amp: 0.06, type: 'triangle' as OscillatorType },  // Choral shimmer pair
+        { freq: root * 6.0, detune: 4, amp: 0.038, type: 'sine' as OscillatorType },     // Double-octave + fifth air
+        { freq: top * 2.0, detune: -5, amp: 0.042, type: 'sine' as OscillatorType },     // Upper chord octave halo
+      ];
+
+      const choirFilt = ctx.createBiquadFilter();
+      choirFilt.type = 'bandpass';
+      choirFilt.frequency.setValueAtTime(1150, time);
+      choirFilt.frequency.linearRampToValueAtTime(1850, time + dur * 0.55);
+      choirFilt.frequency.linearRampToValueAtTime(1250, time + dur);
+      choirFilt.Q.value = 0.85;
+
+      const choirEnv = ctx.createGain();
+      choirEnv.gain.setValueAtTime(0.0001, time);
+      choirEnv.gain.linearRampToValueAtTime(0.85, time + Math.min(0.8, dur * 0.32));
+      choirEnv.gain.setValueAtTime(0.75, time + Math.max(0.85, dur * 0.72));
+      choirEnv.gain.exponentialRampToValueAtTime(0.0004, time + dur + 0.62);
+
+      choirFilt.connect(choirEnv);
+      choirEnv.connect(this.hyperPadBus);
+
+      for (const ct of choirTones) {
+        const osc = ctx.createOscillator();
+        const cg = ctx.createGain();
+        osc.type = ct.type;
+        osc.frequency.setValueAtTime(ct.freq, time);
+        osc.detune.setValueAtTime(ct.detune, time);
+        cg.gain.value = ct.amp;
+        osc.connect(cg);
+        cg.connect(choirFilt);
+        osc.start(time);
+        osc.stop(time + dur + 0.65);
+      }
+    }
   }
 
   private triggerKick(time: number, vel: number) {
@@ -897,12 +952,14 @@ export class AudioEngine {
     vol: number,
     slideTo?: number,
     reverbAmt = 0.22,
-    delayOffset = 0
+    delayOffset = 0,
+    pan = 0
   ) {
     if (this.muted || !this.ctx || !this.sfxBus) return;
-    const t = this.ctx.currentTime + delayOffset;
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
+    const ctx = this.ctx;
+    const t = ctx.currentTime + delayOffset;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
     o.type = type;
     o.frequency.setValueAtTime(freq, t);
     if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
@@ -910,9 +967,16 @@ export class AudioEngine {
     g.gain.linearRampToValueAtTime(vol, t + 0.005);
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     o.connect(g);
-    g.connect(this.sfxBus);
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      g.connect(p);
+      p.connect(this.sfxBus);
+    } else {
+      g.connect(this.sfxBus);
+    }
     if (reverbAmt > 0 && this.sfxReverbSend) {
-      const rg = this.ctx.createGain();
+      const rg = ctx.createGain();
       rg.gain.value = reverbAmt;
       g.connect(rg);
       rg.connect(this.sfxReverbSend);
@@ -929,29 +993,38 @@ export class AudioEngine {
     q: number,
     vol: number,
     reverbAmt = 0.3,
-    delayOffset = 0
+    delayOffset = 0,
+    pan = 0
   ) {
     if (this.muted || !this.ctx || !this.sfxBus || !this.noiseBuffer) return;
-    const t = this.ctx.currentTime + delayOffset;
-    const src = this.ctx.createBufferSource();
+    const ctx = this.ctx;
+    const t = ctx.currentTime + delayOffset;
+    const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
-    const filt = this.ctx.createBiquadFilter();
+    const filt = ctx.createBiquadFilter();
     filt.type = filterType;
     filt.Q.value = q;
     filt.frequency.setValueAtTime(Math.max(40, freqStart), t);
     filt.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t + dur);
 
-    const g = this.ctx.createGain();
+    const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(vol, t + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
 
     src.connect(filt);
     filt.connect(g);
-    g.connect(this.sfxBus);
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      g.connect(p);
+      p.connect(this.sfxBus);
+    } else {
+      g.connect(this.sfxBus);
+    }
     if (reverbAmt > 0 && this.sfxReverbSend) {
-      const rg = this.ctx.createGain();
+      const rg = ctx.createGain();
       rg.gain.value = reverbAmt;
       g.connect(rg);
       rg.connect(this.sfxReverbSend);
@@ -1146,6 +1219,171 @@ export class AudioEngine {
       o1.stop(t + dur + 0.02);
       o2.stop(t + dur + 0.02);
     });
+  }
+
+  public sfxSlashCombo(step: 1 | 2 | 3, weapon: 'blade' | 'daggers' | 'scythe' = 'blade'): void {
+    if (this.muted || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const pitchMul = weapon === 'daggers' ? 1.48 : weapon === 'scythe' ? 0.64 : 1.0;
+    const durMul = weapon === 'daggers' ? 0.72 : weapon === 'scythe' ? 1.38 : 1.0;
+    const subMul = weapon === 'daggers' ? 0.85 : weapon === 'scythe' ? 1.25 : 1.0;
+
+    if (step === 1) {
+      // Crisp metallic blade whoosh + resonant steel shimmer
+      this.noiseBurst(0.11 * durMul, 'bandpass', 2400 * pitchMul, 420 * pitchMul, 2.0, 0.24, 0.34, 0, -0.18);
+      this.noiseBurst(0.055 * durMul, 'highpass', 3200 * pitchMul, 5800 * pitchMul, 1.3, 0.14, 0.38, 0.005, -0.1);
+      this.tone(440 * pitchMul, 0.12 * durMul, 'sawtooth', 0.13, 145 * pitchMul, 0.28, 0, -0.15);
+      this.tone(1180 * pitchMul, 0.14 * durMul, 'triangle', 0.095, 860 * pitchMul, 0.42, 0.008, 0.15);
+      this.tone(2360 * pitchMul, 0.09 * durMul, 'sine', 0.055, 1920 * pitchMul, 0.46, 0.012, 0.22);
+      return;
+    }
+
+    if (step === 2) {
+      // Tighter, slightly elevated harmonic slice + air cut
+      const elev = 1.18;
+      this.noiseBurst(0.09 * durMul, 'bandpass', 3400 * pitchMul * elev, 680 * pitchMul, 2.6, 0.26, 0.36, 0, 0.2);
+      this.noiseBurst(0.045 * durMul, 'highpass', 4200 * pitchMul, 7200 * pitchMul, 1.6, 0.16, 0.42, 0.004, 0.14);
+      this.tone(540 * pitchMul * elev, 0.105 * durMul, 'sawtooth', 0.145, 190 * pitchMul, 0.3, 0, 0.18);
+      this.tone(1480 * pitchMul * elev, 0.11 * durMul, 'triangle', 0.105, 1120 * pitchMul, 0.46, 0.006, -0.18);
+      this.tone(2960 * pitchMul * 1.15, 0.08 * durMul, 'sine', 0.065, 2420 * pitchMul, 0.5, 0.01, -0.25);
+      return;
+    }
+
+    // Step 3: HEAVY FINISHER CLEAVE — layered sub-bass thump (95 -> 32 Hz),
+    // wide bandpass metallic resonance chord, and lush reverb tail
+    const cleaveDur = Math.max(0.28, 0.32 * durMul);
+    this.tone(95, cleaveDur, 'sine', 0.34 * subMul, 32, 0.34, 0, 0);
+    this.tone(138 * Math.min(1.1, Math.max(0.75, pitchMul)), 0.22 * durMul, 'triangle', 0.22 * subMul, 36, 0.28, 0, 0);
+    this.noiseBurst(0.24 * durMul, 'lowpass', 1800 * pitchMul, 160, 1.5, 0.28, 0.55, 0, 0);
+    this.noiseBurst(0.19 * durMul, 'bandpass', 3800 * pitchMul, 320 * pitchMul, 1.8, 0.26, 0.58, 0.01, 0);
+
+    // Wide bandpass metallic resonance chord
+    const chordRoot = 320 * pitchMul;
+    const intervals = [
+      { mul: 1.0, type: 'sawtooth' as OscillatorType, amp: 0.11, pan: -0.35 },
+      { mul: 1.5, type: 'triangle' as OscillatorType, amp: 0.11, pan: 0.35 },
+      { mul: 2.0, type: 'sawtooth' as OscillatorType, amp: 0.085, pan: -0.18 },
+      { mul: 2.756, type: 'sine' as OscillatorType, amp: 0.075, pan: 0.18 },
+    ];
+    const chordDur = 0.42 * Math.max(0.85, durMul * 0.9);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.35;
+    bp.frequency.setValueAtTime(Math.max(120, 2100 * pitchMul), now);
+    bp.frequency.exponentialRampToValueAtTime(Math.max(90, 740 * pitchMul), now + chordDur);
+
+    const chordGain = ctx.createGain();
+    chordGain.gain.setValueAtTime(0.001, now);
+    chordGain.gain.linearRampToValueAtTime(0.75, now + 0.008);
+    chordGain.gain.exponentialRampToValueAtTime(0.0006, now + chordDur);
+
+    bp.connect(chordGain);
+    chordGain.connect(this.sfxBus);
+    if (this.sfxReverbSend) {
+      const rg = ctx.createGain();
+      rg.gain.value = 0.78;
+      chordGain.connect(rg);
+      rg.connect(this.sfxReverbSend);
+    }
+
+    for (const voice of intervals) {
+      const osc = ctx.createOscillator();
+      const vg = ctx.createGain();
+      osc.type = voice.type;
+      osc.frequency.setValueAtTime(chordRoot * voice.mul, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, chordRoot * voice.mul * 0.88), now + chordDur);
+      vg.gain.value = voice.amp;
+      osc.connect(vg);
+      if (typeof ctx.createStereoPanner === 'function') {
+        const p = ctx.createStereoPanner();
+        p.pan.value = voice.pan;
+        vg.connect(p);
+        p.connect(bp);
+      } else {
+        vg.connect(bp);
+      }
+      osc.start(now);
+      osc.stop(now + chordDur + 0.03);
+    }
+  }
+
+  public sfxArmorHit(): void {
+    // Crisp crystalline metallic deflection clang
+    this.noiseBurst(0.035, 'highpass', 3800, 7400, 1.4, 0.22, 0.36, 0, 0);
+    this.tone(1480, 0.16, 'triangle', 0.18, 1280, 0.45, 0, -0.18);
+    this.tone(2460, 0.13, 'sine', 0.13, 2190, 0.48, 0.004, 0.18);
+    this.tone(3690, 0.09, 'sine', 0.08, 3280, 0.5, 0.008, 0);
+    this.tone(285, 0.08, 'sawtooth', 0.12, 110, 0.2, 0, 0);
+  }
+
+  public sfxArmorBreak(): void {
+    // Dramatic glass/crystal shatter burst + deep sub-impact stagger drop
+    this.tone(125, 0.42, 'sine', 0.34, 30, 0.4, 0, 0);
+    this.tone(195, 0.28, 'sawtooth', 0.2, 42, 0.38, 0.01, 0);
+    this.noiseBurst(0.22, 'lowpass', 950, 95, 1.4, 0.26, 0.35, 0, 0);
+
+    this.noiseBurst(0.08, 'bandpass', 4200, 8200, 1.2, 0.3, 0.52, 0, 0);
+    this.noiseBurst(0.26, 'highpass', 3200, 6400, 1.6, 0.2, 0.6, 0.04, -0.25);
+
+    const shards = [2217.46, 1760.0, 2960.0, 1318.51, 3520.0, 1046.5];
+    shards.forEach((freq, idx) => {
+      const delay = 0.012 + idx * 0.024;
+      const pan = idx % 2 === 0 ? -0.58 : 0.58;
+      this.tone(freq, 0.16, 'sine', 0.11, freq * 0.86, 0.62, delay, pan);
+      this.tone(freq * 1.41, 0.09, 'triangle', 0.06, freq * 1.25, 0.65, delay + 0.005, -pan * 0.5);
+    });
+  }
+
+  public sfxLaserCharge(): void {
+    // Tense rising optical synth hum (220 -> 880 Hz)
+    this.tone(220, 0.52, 'sawtooth', 0.14, 880, 0.32, 0, 0);
+    this.tone(220, 0.52, 'sine', 0.16, 880, 0.36, 0, 0);
+    this.tone(440, 0.5, 'triangle', 0.09, 1760, 0.4, 0.02, 0);
+    this.noiseBurst(0.48, 'bandpass', 440, 3200, 4.2, 0.11, 0.35, 0.02, 0);
+  }
+
+  public sfxLaserFire(): void {
+    // Searing layered plasma beam discharge with gritty saw/noise tail
+    this.noiseBurst(0.06, 'highpass', 2400, 7600, 1.1, 0.28, 0.4, 0, 0);
+    this.tone(1320, 0.28, 'sawtooth', 0.2, 165, 0.42, 0, -0.12);
+    this.tone(1348, 0.26, 'sawtooth', 0.16, 172, 0.42, 0.004, 0.12);
+    this.tone(185, 0.18, 'square', 0.18, 48, 0.28, 0, 0);
+    this.noiseBurst(0.36, 'bandpass', 3600, 540, 2.1, 0.24, 0.5, 0.015, 0);
+  }
+
+  public sfxMortarLaunch(): void {
+    // Resonant pneumatic tube thump
+    this.noiseBurst(0.11, 'bandpass', 260, 620, 3.2, 0.22, 0.3, 0, 0);
+    this.tone(165, 0.15, 'sine', 0.28, 52, 0.25, 0, 0);
+    this.tone(330, 0.12, 'triangle', 0.13, 140, 0.32, 0.006, 0);
+  }
+
+  public sfxMortarBlast(): void {
+    // Heavy chemical low-end detonation + sizzling hiss
+    this.tone(110, 0.42, 'sine', 0.36, 28, 0.42, 0, 0);
+    this.tone(155, 0.28, 'sawtooth', 0.2, 38, 0.38, 0, 0);
+    this.noiseBurst(0.24, 'lowpass', 920, 90, 1.3, 0.32, 0.45, 0, 0);
+    this.noiseBurst(0.46, 'bandpass', 4800, 1900, 1.8, 0.19, 0.48, 0.03, -0.15);
+    this.noiseBurst(0.38, 'highpass', 3400, 5200, 1.1, 0.12, 0.44, 0.05, 0.18);
+  }
+
+  public sfxBlink(): void {
+    // Stereo phase-snap shimmer for Fold Stalker teleport
+    this.noiseBurst(0.08, 'bandpass', 1800, 5600, 3.2, 0.16, 0.44, 0, -0.65);
+    this.noiseBurst(0.09, 'bandpass', 5200, 1400, 3.2, 0.16, 0.48, 0.032, 0.65);
+    this.tone(740, 0.11, 'sine', 0.13, 1480, 0.45, 0, -0.55);
+    this.tone(1480, 0.13, 'triangle', 0.11, 2220, 0.52, 0.022, 0.55);
+    this.tone(2960, 0.14, 'sine', 0.075, 1980, 0.56, 0.038, 0);
+  }
+
+  public sfxWeaponEquip(): void {
+    // Crisp tactile blade-draw metallic chime
+    this.noiseBurst(0.08, 'bandpass', 2200, 5400, 3.4, 0.14, 0.3, 0, -0.12);
+    this.tone(880, 0.11, 'triangle', 0.13, 1174.66, 0.4, 0.015, -0.15);
+    this.tone(1760, 0.16, 'sine', 0.12, 1780, 0.5, 0.035, 0.15);
+    this.tone(2637.02, 0.14, 'sine', 0.075, 2650, 0.54, 0.05, 0.08);
   }
 
   // ===========================================================================
@@ -1749,6 +1987,16 @@ export class AudioEngine {
     }
 
     src.start(t, Math.random() * 0.6, dur + 0.02);
+  }
+
+  public sfxEgoDeath(): void {
+    if (this.muted || !this.ctx) return;
+    // Deep cosmic sub-bass implosion + shimmering crystalline harmonic shatter
+    this.voiceTone(148, 0.72, 'sine', 0.34, 34, 0.55, 0, 0);
+    this.voiceTone(293.66, 0.52, 'sawtooth', 0.14, 73.42, 0.65, 0.02, -0.35);
+    this.voiceTone(587.33, 0.48, 'triangle', 0.18, 880, 0.7, 0.03, 0.35);
+    this.voiceTone(1174.66, 0.55, 'sine', 0.12, 440, 0.8, 0.07, 0);
+    this.voiceNoise(0.45, 'bandpass', 2400, 160, 2.2, 0.22, 0.5, 0, 0);
   }
 }
 

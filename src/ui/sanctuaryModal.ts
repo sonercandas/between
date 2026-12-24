@@ -3,6 +3,8 @@ import {
   META_UPGRADES,
   MetaSave,
   MetaUpgradeId,
+  WEAPONS,
+  WeaponId,
   saveMetaSave,
 } from '../data/roguelikeProgression';
 import { SFX } from '../audio/synth';
@@ -31,19 +33,32 @@ function ensureSanctuaryOverlay(): HTMLElement {
     host.appendChild(el);
   }
   el.classList.add('prog-overlay');
-  el.classList.remove('hidden');
+  el.classList.remove('hidden', 'prog-closing', 'prog-open');
+  void el.offsetWidth;
+  requestAnimationFrame(() => el!.classList.add('prog-open'));
   return el;
 }
 
 export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
   const overlay = ensureSanctuaryOverlay();
   const meta = opts.meta;
+  if (!Array.isArray(meta.unlockedWeapons) || meta.unlockedWeapons.length === 0) {
+    meta.unlockedWeapons = ['blade', 'daggers'];
+  }
+  if (!meta.selectedWeapon) {
+    meta.selectedWeapon = 'blade';
+  }
 
   const close = () => {
     window.removeEventListener('keydown', onKeyDown);
-    overlay.classList.add('hidden');
-    overlay.innerHTML = '';
-    opts.onClose();
+    overlay.classList.remove('prog-open');
+    overlay.classList.add('prog-closing');
+    window.setTimeout(() => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('prog-closing');
+      overlay.innerHTML = '';
+      opts.onClose();
+    }, 200);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -55,6 +70,46 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
   window.addEventListener('keydown', onKeyDown);
 
   const render = () => {
+    const weaponsHtml = WEAPONS.map((w) => {
+      const isUnlocked = meta.unlockedWeapons.includes(w.id);
+      const isEquipped = isUnlocked && meta.selectedWeapon === w.id;
+      const canAfford = !isUnlocked && meta.traces >= w.unlockCost;
+      const stateCls = isEquipped
+        ? 'is-equipped'
+        : isUnlocked
+          ? 'is-unlocked'
+          : canAfford
+            ? 'is-locked can-afford'
+            : 'is-locked';
+      const statusText = isEquipped
+        ? 'EQUIPPED'
+        : isUnlocked
+          ? 'EQUIP'
+          : canAfford
+            ? `UNLOCK · ${w.unlockCost} ◈`
+            : `${w.unlockCost} ◈`;
+
+      return `
+        <button
+          type="button"
+          class="sanc-weapon-card ${stateCls}"
+          data-weapon-id="${w.id}"
+          style="--wpn-accent:${w.accent}"
+          title="${escHtml(w.summary)}"
+          aria-pressed="${isEquipped ? 'true' : 'false'}"
+          ${!isUnlocked && !canAfford ? 'disabled' : ''}
+        >
+          <span class="sanc-weapon-accent" aria-hidden="true"></span>
+          <span class="sanc-weapon-top">
+            <span class="sanc-weapon-name">${escHtml(w.name)}</span>
+            <span class="sanc-weapon-pill">${statusText}</span>
+          </span>
+          <span class="sanc-weapon-tag">${escHtml(w.tag)}</span>
+          <span class="sanc-weapon-summary">${escHtml(w.summary)}</span>
+        </button>
+      `;
+    }).join('');
+
     const upgradesHtml = META_UPGRADES.map((up, index) => {
       const rank = Math.max(0, Math.min(up.maxRank, meta.upgrades[up.id] ?? 0));
       const isMax = rank >= up.maxRank;
@@ -114,7 +169,17 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
           <div class="sanc-stat"><span>RUNS</span><b>${meta.runsPlayed}</b></div>
           <div class="sanc-stat"><span>BEST CHAMBER</span><b>${meta.bestChamber}</b></div>
           <div class="sanc-stat"><span>VICTORIES</span><b>${meta.victories}</b></div>
-          <div class="sanc-stat"><span>REALITY DROPS</span><b>${meta.totalRealityDrops}</b></div>
+          <div class="sanc-stat"><span>EGO DEATHS</span><b>${meta.totalEgoDeaths}</b></div>
+        </div>
+
+        <div class="sanc-arsenal" role="group" aria-label="Arsenal Weapon Selector">
+          <div class="sanc-arsenal-hdr">
+            <span class="sanc-arsenal-title">ARSENAL</span>
+            <span class="sanc-arsenal-sub">EQUIP OR UNLOCK WEAPON FORM</span>
+          </div>
+          <div class="sanc-weapon-row">
+            ${weaponsHtml}
+          </div>
         </div>
 
         <div class="sanc-grid">
@@ -130,6 +195,49 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
         // Ignore audio errors in headless environments
       }
       close();
+    });
+
+    overlay.querySelectorAll<HTMLButtonElement>('[data-weapon-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const weaponId = btn.dataset.weaponId as WeaponId | undefined;
+        if (!weaponId) return;
+        const w = WEAPONS.find((item) => item.id === weaponId);
+        if (!w) return;
+
+        const isUnlocked = meta.unlockedWeapons.includes(w.id);
+        if (isUnlocked) {
+          meta.selectedWeapon = w.id;
+          saveMetaSave(meta);
+          opts.onUpdate(meta);
+
+          try {
+            SFX.hexClick(true);
+          } catch {
+            // Ignore audio errors in headless environments
+          }
+
+          render();
+          return;
+        }
+
+        if (meta.traces < w.unlockCost) return;
+
+        meta.traces -= w.unlockCost;
+        if (!meta.unlockedWeapons.includes(w.id)) {
+          meta.unlockedWeapons.push(w.id);
+        }
+        meta.selectedWeapon = w.id;
+        saveMetaSave(meta);
+        opts.onUpdate(meta);
+
+        try {
+          SFX.hexClick(true);
+        } catch {
+          // Ignore audio errors in headless environments
+        }
+
+        render();
+      });
     });
 
     overlay.querySelectorAll<HTMLButtonElement>('[data-up-id]').forEach((btn) => {

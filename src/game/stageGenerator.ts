@@ -166,7 +166,7 @@ function buildTwinIslands(seed: number, rng: () => number): StageLayout {
       w: 408,
       h: 140,
       kind: 'lucid_bridge',
-      label: 'PHASE-L1',
+      label: 'CAUSEWAY-L1',
     },
     {
       id: 'bridge_center',
@@ -175,7 +175,7 @@ function buildTwinIslands(seed: number, rng: () => number): StageLayout {
       w: 408,
       h: 150,
       kind: 'hyper_bridge',
-      label: 'PHASE-H2',
+      label: 'CAUSEWAY-H2',
     },
     {
       id: 'bridge_lower',
@@ -184,7 +184,7 @@ function buildTwinIslands(seed: number, rng: () => number): StageLayout {
       w: 408,
       h: 140,
       kind: 'lucid_bridge',
-      label: 'PHASE-L3',
+      label: 'CAUSEWAY-L3',
     },
   ];
 
@@ -290,7 +290,7 @@ function buildTwinIslands(seed: number, rng: () => number): StageLayout {
     seed,
     archetype: 'twin_islands',
     name: 'BIPOLAR PARALLAX',
-    subtitle: 'DUAL CONTAINMENT COURTYARDS // 320PX CHASM',
+    subtitle: 'DUAL CONTAINMENT COURTYARDS // TRIPLE CAUSEWAYS',
     worldW: WORLD_W,
     worldH: WORLD_H,
     platforms,
@@ -620,7 +620,7 @@ function buildForkedTerraces(seed: number, rng: () => number): StageLayout {
     seed,
     archetype: 'forked_terraces',
     name: 'BIFURCATION DECK',
-    subtitle: 'STEPPED FOUR-ISLAND CASCADE // ALTERNATING SPANS',
+    subtitle: 'STEPPED FOUR-ISLAND CASCADE // GLOWING CAUSEWAYS',
     worldW: WORLD_W,
     worldH: WORLD_H,
     platforms,
@@ -784,7 +784,7 @@ function buildMirrorCrucible(seed: number, rng: () => number): StageLayout {
     seed,
     archetype: 'mirror_crucible',
     name: 'REFRACTION CRUCIBLE',
-    subtitle: 'SANCTUARY PLAZA // FOUR CARDINAL PHASE SPOKES',
+    subtitle: 'SANCTUARY PLAZA // FOUR CARDINAL CAUSEWAYS',
     worldW: WORLD_W,
     worldH: WORLD_H,
     platforms,
@@ -1009,10 +1009,8 @@ export function generateStage(chamberIndex: number, runSeed: number, isBoss: boo
   }
 }
 
-export function isPlatformActive(kind: PlatformKind, freq: Frequency): boolean {
-  if (kind === 'solid') return true;
-  if (kind === 'lucid_bridge') return freq === 'lucid';
-  return freq === 'hyperspace';
+export function isPlatformActive(_kind: PlatformKind, _freq: Frequency): boolean {
+  return true;
 }
 
 function pointInRect(x: number, y: number, r: PlatformRect, pad = 0): boolean {

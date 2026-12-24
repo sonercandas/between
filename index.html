@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>BETWEEN — Two-Frequency Action Roguelike</title>
+  <title>BETWEEN — Threshold Surge Action Roguelike</title>
 </head>
-<body class="freq-lucid">
+<body class="freq-lucid phase-baseline">
   <div id="viewport">
     <canvas id="game-canvas"></canvas>
 
@@ -22,8 +22,13 @@
             <div class="hp-fill" id="bar-hp" style="width:100%"></div>
             <span class="hp-text" id="val-hp">HP 100 / 100</span>
           </div>
+          <div class="thresh-box" id="thresh-box" title="Threshold Surge: Attacks raise it; spacing attacks cools it down. At 100%, unleash EGO DEATH!">
+            <div class="thresh-fill" id="bar-thresh" style="width:0%"></div>
+            <span class="thresh-tick" style="left:35%"></span>
+            <span class="thresh-tick" style="left:75%"></span>
+            <span class="thresh-text" id="val-thresh">BASELINE · 0%</span>
+          </div>
           <div class="sync-badge" id="hud-sync">SYNC ×1.0</div>
-          <div class="freq-pill" id="hud-freq">LUCID</div>
           <div class="trace-pill" id="hud-traces">◈ 0</div>
         </div>
       </div>
@@ -43,24 +48,24 @@
       <div class="boss-track"><div class="boss-fill" id="boss-fill" style="width:100%"></div></div>
     </div>
 
-    <!-- BOTTOM-LEFT ROGUELIKE ACTIVE LOADOUT STRIP (4 VERBS + FLIP COOLDOWN) -->
+    <!-- BOTTOM-LEFT ROGUELIKE ACTIVE LOADOUT STRIP (4 VERBS + EGO DEATH CHARGE) -->
     <div class="hud-bottom hidden" id="hud-bottom">
       <div class="loadout-strip" id="loadout-strip">
-        <div class="verb-chip" data-slot="slash">
-          <span class="vc-key">LMB</span>
-          <span class="vc-name">SLASH</span>
+        <div class="verb-chip" id="hud-slash-chip" data-slot="slash">
+          <span class="vc-key">LMB · <span class="combo-pips" id="combo-pips">●○○</span></span>
+          <span class="vc-name" id="slash-weapon-label">PRISM BLADE</span>
           <span class="vc-pips" id="pips-slash"></span>
         </div>
-        <div class="verb-chip" data-slot="cast">
+        <div class="verb-chip" id="hud-cast-chip" data-slot="cast">
           <span class="vc-key">RMB</span>
-          <span class="vc-name">CAST</span>
+          <span class="vc-name">CAST <span class="cast-dots" id="cast-charges">◈◈◈</span></span>
           <span class="vc-pips" id="pips-cast"></span>
         </div>
-        <div class="verb-chip flip-chip" id="hud-flip-chip" data-slot="flip">
-          <div class="flip-cd-mask" id="flip-cd-mask"></div>
+        <div class="verb-chip ego-chip" id="hud-ego-chip" data-slot="ego">
+          <div class="ego-charge-fill" id="ego-charge-fill"></div>
           <span class="vc-key">SPACE</span>
-          <span class="vc-name">⚡ FLIP</span>
-          <span class="vc-pips" id="pips-flip"></span>
+          <span class="vc-name" id="ego-chip-label">✦ EGO 0%</span>
+          <span class="vc-pips" id="pips-ego"></span>
         </div>
         <div class="verb-chip" data-slot="dash">
           <span class="vc-key">SHIFT</span>
@@ -69,7 +74,7 @@
         </div>
       </div>
       <div class="controls-tip" id="hud-tip">
-        WASD MOVE · AIM MOUSE · L-CLICK SLASH/DEFLECT · R-CLICK CAST (HIT PRISM MIRRORS!) · SPACE FLIP REALITY · SHIFT DASH
+        WASD MOVE · L-CLICK 3-HIT COMBO/DEFLECT · R-CLICK CAST (MAX 3) · SPACE EGO DEATH 100% · SHIFT DASH
       </div>
     </div>
 
@@ -79,43 +84,47 @@
         <div class="stick-knob" id="stick-knob"></div>
       </div>
       <div class="touch-btns">
-        <button class="t-btn t-flip" id="t-flip">⚡ FLIP</button>
+        <button class="t-btn t-ego" id="t-ego">
+          <span class="t-ego-fill" id="t-ego-fill"></span>
+          <span class="t-ego-label" id="t-ego-label">✦ EGO 0%</span>
+        </button>
         <button class="t-btn t-slash" id="t-slash">SLASH</button>
-        <button class="t-btn t-cast" id="t-cast">CAST</button>
+        <button class="t-btn t-cast" id="t-cast">CAST <span class="t-cast-dots" id="t-cast-charges">◈◈◈</span></button>
         <button class="t-btn t-dash" id="t-dash">DASH</button>
       </div>
     </div>
 
-    <!-- TITLE SCREEN (OPTION-A GRAPHIC NOVEL SPLIT: LUCID <-> HYPERSPACE) -->
+    <!-- TITLE SCREEN (OPTION-A GRAPHIC NOVEL SPLIT: BASELINE <-> BREAKTHROUGH) -->
     <div class="overlay" id="title-overlay">
       <div class="title-split-bg"></div>
       <div class="title-card">
         <div class="title-top-row">
-          <span class="title-kicker">TWO-FREQUENCY PSYCHEDELIC ROGUELIKE · 4 CHAPTERS</span>
+          <span class="title-kicker">THRESHOLD SURGE PSYCHEDELIC ROGUELIKE · 4 CHAPTERS</span>
           <span class="title-traces" id="title-traces">◈ 0 TRACES</span>
         </div>
         <div class="title-logo-wrap">
           <h1 class="title-logo">BETWEEN</h1>
-          <div class="title-stamp">LUCID ⇄ HYPERSPACE</div>
+          <div class="title-stamp">THRESHOLD SURGE · EGO DEATH</div>
         </div>
         <p class="title-sub">
           Neurochemistry firing inside a clinical dream-lab—or an open doorway to what watches from Hyperspace?
-          Flip reality mid-fight to ghost enemy bullets, vanish phase bridges beneath foes for <b>REALITY DROP!!</b> kills, and shatter bolts through Prism Mirrors.
+          Chain 3-hit weapon combos, deflects, and Prism splits to surge from <b>BASELINE</b> into <b>BREAKTHROUGH</b>—or hit <b>100%</b> and unleash <b>EGO DEATH!!</b>
         </p>
         <div class="title-pillars">
           <div class="tp-card tp-lucid">
-            <b>TWO-FREQUENCY FLIP</b>
-            <span>Snap between <i>Lucid</i> &amp; <i>Hyperspace</i> mid-combat. Opposite-phase bullets turn harmless; vanished bridges drop enemies into the abyss.</span>
+            <b>THRESHOLD SURGE</b>
+            <span>Combat pushes your Threshold meter from <i>Baseline</i> → <i>The Crossing</i> → <i>Breakthrough</i>. Space out attacks to cool down and control the risk.</span>
           </div>
           <div class="tp-card tp-hyper">
-            <b>PROCEDURAL ARENAS</b>
-            <span>Twin floating slabs, ring coliseums, forked terraces, and Prism Mirror halls—every chamber plays differently.</span>
+            <b>100% EGO DEATH</b>
+            <span>At <i>100%</i>, detonate an area shockwave that blasts nearby foes, clears enemy fire, and resets you back to <i>0% Baseline</i>.</span>
           </div>
           <div class="tp-card tp-entity">
             <b>BOONS &amp; SANCTUARY</b>
             <span>Draft synergistic Boons from Mantis Observers &amp; Machine Elves during runs; spend Traces between runs for permanent upgrades.</span>
           </div>
         </div>
+        <div class="title-weapon-strip" id="title-weapon-strip"></div>
         <div class="title-actions">
           <button class="zine-btn primary big" id="btn-start">ENTER THE THRESHOLD</button>
           <button class="zine-btn accent big" id="btn-title-sanctuary">SANCTUARY UPGRADES</button>
@@ -129,6 +138,15 @@
 
     <!-- GENERAL MODAL (BOON INSPECTOR / 4 CHAPTERS / RUN SUMMARY) -->
     <div class="overlay hidden" id="modal-overlay"></div>
+
+    <!-- CINEMATIC CHAMBER TRANSITION CURTAIN (HADES-STYLE BREATH BETWEEN ROOMS) -->
+    <div class="chamber-curtain" id="chamber-curtain" aria-hidden="true">
+      <div class="cc-inner">
+        <div class="cc-kicker" id="cc-kicker">CHAPTER I · CHAMBER 1 OF 10</div>
+        <div class="cc-title" id="cc-title">SYNAPTIC ANTECHAMBER</div>
+        <div class="cc-sub" id="cc-sub">Baseline Warm-Up · Cortisol Loops</div>
+      </div>
+    </div>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>

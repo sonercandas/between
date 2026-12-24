@@ -21,7 +21,7 @@ const SLOT_LABELS: Record<BoonSlot, string> = {
   slash: 'SLASH',
   cast: 'CAST',
   dash: 'DASH',
-  flip: '⚡ FLIP',
+  ego: '✦ EGO DEATH',
   passive: 'PASSIVE',
 };
 
@@ -49,13 +49,22 @@ function ensureBoonOverlay(): HTMLElement {
     host.appendChild(el);
   }
   el.classList.add('prog-overlay');
-  el.classList.remove('hidden');
+  el.classList.remove('hidden', 'prog-closing', 'prog-open');
+  // Force reflow so CSS entrance transition always plays cleanly!
+  void el.offsetWidth;
+  requestAnimationFrame(() => el!.classList.add('prog-open'));
   return el;
 }
 
-function closeBoonOverlay(el: HTMLElement): void {
-  el.classList.add('hidden');
-  el.innerHTML = '';
+function closeBoonOverlay(el: HTMLElement, onDone?: () => void): void {
+  el.classList.remove('prog-open');
+  el.classList.add('prog-closing');
+  window.setTimeout(() => {
+    el.classList.add('hidden');
+    el.classList.remove('prog-closing');
+    el.innerHTML = '';
+    if (onDone) onDone();
+  }, 210);
 }
 
 function formatAlignmentBadge(alignment: number): { label: string; cls: string } {
@@ -214,8 +223,7 @@ export function openBoonModal(opts: BoonModalOptions): void {
         } catch {
           // Ignore audio errors in headless environments
         }
-        closeBoonOverlay(overlay);
-        opts.onPick(picked);
+        closeBoonOverlay(overlay, () => opts.onPick(picked));
       });
     });
   };

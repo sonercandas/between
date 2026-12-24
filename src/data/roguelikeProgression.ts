@@ -1,6 +1,6 @@
 export type PatronId = 'log' | 'mantis' | 'elf';
 
-export type BoonSlot = 'slash' | 'cast' | 'dash' | 'flip' | 'passive';
+export type BoonSlot = 'slash' | 'cast' | 'dash' | 'ego' | 'passive';
 
 export interface BoonDef {
   id: string;
@@ -36,25 +36,94 @@ export interface MetaUpgradeDef {
   accent: string;
 }
 
+export type WeaponId = 'blade' | 'daggers' | 'scythe';
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  tag: string;
+  accent: string;
+  unlockCost: number;
+  summary: string;
+  comboSpeedMult: number;
+  damageMult: number;
+  reachMult: number;
+  thresholdMult: number;
+  finisherMult: number;
+}
+
+export const WEAPONS: WeaponDef[] = [
+  {
+    id: 'blade',
+    name: 'PRISM BLADE',
+    tag: 'BALANCED · 3-HIT CLEAVE',
+    accent: '#00e5ff',
+    unlockCost: 0,
+    summary: 'Balanced 3-hit energy glaive. Swift dual slashes into a heavy lunging crescent finisher.',
+    comboSpeedMult: 1.0,
+    damageMult: 1.0,
+    reachMult: 1.0,
+    thresholdMult: 1.0,
+    finisherMult: 1.75,
+  },
+  {
+    id: 'daggers',
+    name: 'SYNAPSE TWIN-DAGGERS',
+    tag: 'RAPID · SURGE ENGINE',
+    accent: '#c6ff00',
+    unlockCost: 0,
+    summary: 'Blistering twin plasma blades. Faster strikes and +35% faster Threshold Surge buildup at closer range.',
+    comboSpeedMult: 1.38,
+    damageMult: 0.76,
+    reachMult: 0.82,
+    thresholdMult: 1.35,
+    finisherMult: 1.55,
+  },
+  {
+    id: 'scythe',
+    name: 'REFRACTION SCYTHE',
+    tag: 'HEAVY · WIDE SWEEP',
+    accent: '#ff168a',
+    unlockCost: 40,
+    summary: 'Massive long-reach Hyperspace scythe. Slower swings with huge sweeping arcs and devastating 2.1× finishers.',
+    comboSpeedMult: 0.76,
+    damageMult: 1.38,
+    reachMult: 1.38,
+    thresholdMult: 1.15,
+    finisherMult: 2.1,
+  },
+];
+
+export function getWeaponById(id: WeaponId): WeaponDef {
+  return WEAPONS.find((w) => w.id === id) ?? WEAPONS[0];
+}
+
 export interface MetaSave {
   traces: number;
   upgrades: Record<MetaUpgradeId, number>;
   runsPlayed: number;
   bestChamber: number;
   victories: number;
-  totalRealityDrops: number;
+  totalEgoDeaths: number;
+  selectedWeapon: WeaponId;
+  unlockedWeapons: WeaponId[];
 }
 
 export interface CombatModifiers {
+  weapon: WeaponDef;
   maxHp: number;
-  flipCooldown: number;
-  coyoteGrace: number;
+  thresholdGainMult: number;     // Scales how fast attacks charge Threshold Surge (base 1.0)
+  thresholdDecayMult: number;    // Scales how fast Threshold cools down when spacing out (base 1.0)
   deathDefiance: number;
+  egoDamage: number;             // Base Ego Death shockwave damage (base 145)
+  egoRadius: number;             // Base Ego Death shockwave radius (base 340)
+  egoHeal: number;               // Heal on Ego Death (base 0)
+  egoRefundPct: number;          // Threshold refunded if Ego Death hits 3+ foes (base 0)
   slashDamageMult: number;
   slashArcBonus: number;
-  slashAppliesTag: number;
-  slashHyperWave: boolean;
-  bridgeCritMult: number;
+  slashThresholdBonus: number;   // Extra Threshold % per slash hit
+  slashBreakthroughWave: boolean;// Slashes during Breakthrough fire a piercing shockwave
+  crossingCritMult: number;      // Crit multiplier during Crossing/Breakthrough (base 1.0)
   castBurstCount: number;
   castPierce: number;
   mirrorExtraRays: number;
@@ -63,12 +132,8 @@ export interface CombatModifiers {
   dashTrailDamage: number;
   dashIFrameBonus: number;
   dashPerfectSlowMo: boolean;
-  dashHyperBlink: boolean;
-  flipLucidShove: number;
-  flipDetonateDamage: number;
-  flipHyperShards: number;
-  dropBlastDamage: number;
-  dropHeal: number;
+  dashBlinkGap: boolean;
+  breakthroughShards: number;    // Homing shards launched when entering Breakthrough (75%)
   waveClearHeal: number;
   syncDamageScale: number;
   traceDropMult: number;
@@ -109,11 +174,11 @@ export const BOON_CATALOG: BoonDef[] = [
     slot: 'slash',
     accent: '#00e5ff',
     maxRank: 3,
-    summary: 'Widens your Prism Blade sweep and brands foes with Lucid Tags on hit.',
+    summary: 'Widens your Prism Blade sweep and surges extra Threshold on every slash hit.',
     rankDetails: [
-      '+22% Slash arc width & applies Rank I Lucid Tag.',
-      '+38% Slash arc width & applies Rank II Lucid Tag.',
-      '+56% Slash arc width & applies Rank III Lucid Tag.',
+      '+22% Slash arc width & +3% Threshold Surge per hit.',
+      '+38% Slash arc width & +5% Threshold Surge per hit.',
+      '+56% Slash arc width & +8% Threshold Surge per hit.',
     ],
   },
   {
@@ -162,14 +227,14 @@ export const BOON_CATALOG: BoonDef[] = [
     id: 'lucid_anchor',
     name: 'LUCID ANCHOR',
     patron: 'log',
-    slot: 'flip',
+    slot: 'ego',
     accent: '#00e5ff',
     maxRank: 3,
-    summary: 'Flipping into Lucid unleashes a shockwave that shoves foes onto phase bridges.',
+    summary: 'Ego Death shockwaves restore integrity and chill surviving foes in clinical stasis.',
     rankDetails: [
-      'Lucid Flip emits a 120-force bridge shove pulse.',
-      'Lucid Flip emits a 175-force bridge shove pulse.',
-      'Lucid Flip emits a 240-force bridge shove pulse.',
+      'Ego Death heals +14 HP & slows surviving foes.',
+      'Ego Death heals +24 HP & deeply slows surviving foes.',
+      'Ego Death heals +36 HP & locks surviving foes in stasis.',
     ],
   },
 
@@ -177,17 +242,17 @@ export const BOON_CATALOG: BoonDef[] = [
   // MANTIS SURGEONS (Emerald-White)
   // =========================================================================
   {
-    id: 'phase_detonation',
-    name: 'PHASE DETONATION',
+    id: 'ego_cascade',
+    name: 'EGO CASCADE',
     patron: 'mantis',
-    slot: 'flip',
+    slot: 'ego',
     accent: '#34f5a8',
     maxRank: 3,
-    summary: 'Flipping planes ruptures every active Lucid Tag for heavy surgical burst damage.',
+    summary: 'Supercharges Ego Death damage and radius while refunding Threshold on multi-hits.',
     rankDetails: [
-      'Flip detonates Lucid Tags for 38 burst damage.',
-      'Flip detonates Lucid Tags for 64 burst damage.',
-      'Flip detonates Lucid Tags for 96 burst damage.',
+      '+45 Ego Death DMG, +60px radius & 20% Threshold refund on 3+ hits.',
+      '+95 Ego Death DMG, +110px radius & 35% Threshold refund on 3+ hits.',
+      '+155 Ego Death DMG, +170px radius & 50% Threshold refund on 3+ hits.',
     ],
   },
   {
@@ -197,25 +262,25 @@ export const BOON_CATALOG: BoonDef[] = [
     slot: 'slash',
     accent: '#e8fff6',
     maxRank: 3,
-    summary: 'Delivers massive critical multipliers against Tagged foes or targets on phase bridges.',
+    summary: 'Delivers massive critical multipliers during THE CROSSING and BREAKTHROUGH.',
     rankDetails: [
-      '1.45x crit multiplier vs. bridge or Tagged targets.',
-      '1.80x crit multiplier vs. bridge or Tagged targets.',
-      '2.25x crit multiplier vs. bridge or Tagged targets.',
+      '1.45x Slash crit multiplier during Crossing & Breakthrough.',
+      '1.80x Slash crit multiplier during Crossing & Breakthrough.',
+      '2.25x Slash crit multiplier during Crossing & Breakthrough.',
     ],
   },
   {
-    id: 'gravity_scalpel',
-    name: 'GRAVITY SCALPEL',
+    id: 'mantis_calm',
+    name: 'MANTIS CALM',
     patron: 'mantis',
-    slot: 'flip',
+    slot: 'passive',
     accent: '#34f5a8',
     maxRank: 3,
-    summary: 'REALITY DROP!! kills rupture in an area shockwave and siphon integrity back to you.',
+    summary: 'Accelerates Threshold cool-down when spacing out attacks and sharpens base Slash damage.',
     rankDetails: [
-      'Reality Drops blast for 40 DMG & heal +5 HP.',
-      'Reality Drops blast for 68 DMG & heal +9 HP.',
-      'Reality Drops blast for 102 DMG & heal +14 HP.',
+      '+25% Threshold cool-down control & +15% base Slash damage.',
+      '+50% Threshold cool-down control & +30% base Slash damage.',
+      '+80% Threshold cool-down control & +48% base Slash damage.',
     ],
   },
   {
@@ -239,11 +304,11 @@ export const BOON_CATALOG: BoonDef[] = [
     slot: 'dash',
     accent: '#34f5a8',
     maxRank: 3,
-    summary: 'Dashing through live enemy fire triggers clinical slow-mo and resets Flip cooldown.',
+    summary: 'Perfect-dashing through enemy fire triggers slow-mo and surges +20% Threshold.',
     rankDetails: [
-      'Bullet-dash slow-mo + Flip reset & +0.06s grace.',
-      'Bullet-dash slow-mo + Flip reset & +0.12s grace.',
-      'Bullet-dash slow-mo + Flip reset & +0.18s grace.',
+      'Bullet-dash slow-mo, +20% Threshold surge & +0.06s i-frames.',
+      'Bullet-dash slow-mo, +20% Threshold surge & +0.12s i-frames.',
+      'Bullet-dash slow-mo, +20% Threshold surge & +0.18s i-frames.',
     ],
   },
 
@@ -251,17 +316,17 @@ export const BOON_CATALOG: BoonDef[] = [
   // MACHINE ELVES (Magenta-Gold)
   // =========================================================================
   {
-    id: 'hyper_nova',
-    name: 'HYPER NOVA',
+    id: 'breakthrough_nova',
+    name: 'BREAKTHROUGH NOVA',
     patron: 'elf',
-    slot: 'flip',
+    slot: 'ego',
     accent: '#ff168a',
     maxRank: 3,
-    summary: 'Flipping to Hyperspace launches a volley of homing polyhedral shards.',
+    summary: 'Crossing 75% into BREAKTHROUGH launches homing geometric shards and amplifies Ego Death.',
     rankDetails: [
-      'Hyperspace Flip fires 3 homing geometric shards.',
-      'Hyperspace Flip fires 5 homing geometric shards.',
-      'Hyperspace Flip fires 7 homing geometric shards.',
+      'Breakthrough fires 3 homing shards & +35 Ego Death DMG.',
+      'Breakthrough fires 5 homing shards & +65 Ego Death DMG.',
+      'Breakthrough fires 7 homing shards & +100 Ego Death DMG.',
     ],
   },
   {
@@ -285,11 +350,11 @@ export const BOON_CATALOG: BoonDef[] = [
     slot: 'dash',
     accent: '#ff168a',
     maxRank: 3,
-    summary: 'Hyperspace dashes phase-blink cleanly across abyssal chasms without falling.',
+    summary: 'Extends dash into a phase-blink across abyss chasms with an arrival shock-ring.',
     rankDetails: [
-      'Hyperspace dash blinks over gaps & +0.05s i-frames.',
-      'Hyperspace dash blinks over gaps & +0.10s i-frames.',
-      'Hyperspace dash blinks over gaps & +0.16s i-frames.',
+      'Blink across abyss chasms, arrival shock-ring & +0.05s i-frames.',
+      'Blink across abyss chasms, wider shock-ring & +0.10s i-frames.',
+      'Blink across abyss chasms, amplified shock-ring & +0.16s i-frames.',
     ],
   },
   {
@@ -299,9 +364,9 @@ export const BOON_CATALOG: BoonDef[] = [
     slot: 'slash',
     accent: '#ffd447',
     maxRank: 3,
-    summary: 'Hyperspace slashes hurl a piercing crescent wave across phase gaps.',
+    summary: 'Slashes during BREAKTHROUGH hurl a piercing magenta crescent shockwave.',
     rankDetails: [
-      'Hyperspace slashes fire a piercing crescent wave.',
+      'Breakthrough slashes fire a piercing magenta crescent wave.',
       'Crescent wave + +15% all Slash damage.',
       'Crescent wave + +32% all Slash damage.',
     ],
@@ -313,11 +378,11 @@ export const BOON_CATALOG: BoonDef[] = [
     slot: 'passive',
     accent: '#ff168a',
     maxRank: 3,
-    summary: 'Your Sync multiplier amplifies all weapon damage and boosts Trace harvests.',
+    summary: 'Sync and Breakthrough states scale all weapon damage and boost Trace harvests.',
     rankDetails: [
-      '+22% Sync damage scaling & +20% Trace drops.',
-      '+42% Sync damage scaling & +42% Trace drops.',
-      '+66% Sync damage scaling & +70% Trace drops.',
+      '+22% Sync/Breakthrough damage scaling & +20% Trace drops.',
+      '+42% Sync/Breakthrough damage scaling & +42% Trace drops.',
+      '+66% Sync/Breakthrough damage scaling & +70% Trace drops.',
     ],
   },
 ];
@@ -334,7 +399,7 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'synaptic_tempo',
     name: 'SYNAPTIC TEMPO',
-    desc: '-12% Flip cooldown & +0.14s bridge coyote grace per rank.',
+    desc: '+15% Threshold Surge charge rate & sharper cooldown control per rank.',
     maxRank: 4,
     costs: [30, 60, 105, 160],
     accent: '#c6ff00',
@@ -342,7 +407,7 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'second_threshold',
     name: 'SECOND THRESHOLD',
-    desc: '1x Death Defiance per run — shatter reality at 1 HP & auto-flip.',
+    desc: '1x Death Defiance per run — erupt in an emergency Ego Death shockwave at 1 HP.',
     maxRank: 1,
     costs: [75],
     accent: '#ff168a',
@@ -358,7 +423,7 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'fracture_mastery',
     name: 'FRACTURE MASTERY',
-    desc: '+25% Reality Drop Trace bonus & Prism Mirror beam damage per rank.',
+    desc: '+25% Ego Death shockwave damage & Prism Mirror beam power per rank.',
     maxRank: 4,
     costs: [30, 65, 110, 165],
     accent: '#34f5a8',
@@ -366,6 +431,10 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
 ];
 
 const META_STORAGE_KEY = 'between_meta_v2';
+
+function isWeaponId(val: unknown): val is WeaponId {
+  return val === 'blade' || val === 'daggers' || val === 'scythe';
+}
 
 export function createDefaultMetaSave(): MetaSave {
   return {
@@ -380,7 +449,9 @@ export function createDefaultMetaSave(): MetaSave {
     runsPlayed: 0,
     bestChamber: 0,
     victories: 0,
-    totalRealityDrops: 0,
+    totalEgoDeaths: 0,
+    selectedWeapon: 'blade',
+    unlockedWeapons: ['blade', 'daggers'],
   };
 }
 
@@ -397,14 +468,18 @@ export function loadMetaSave(): MetaSave {
     }
     const raw = window.localStorage.getItem(META_STORAGE_KEY);
     if (!raw) return base;
-    const parsed = JSON.parse(raw) as Partial<MetaSave> | null;
+    const parsed = JSON.parse(raw) as (Partial<MetaSave> & { totalRealityDrops?: unknown }) | null;
     if (!parsed || typeof parsed !== 'object') return base;
 
     base.traces = clampInt(parsed.traces, 0, 9999999);
     base.runsPlayed = clampInt(parsed.runsPlayed, 0, 999999);
     base.bestChamber = clampInt(parsed.bestChamber, 0, 999);
     base.victories = clampInt(parsed.victories, 0, 999999);
-    base.totalRealityDrops = clampInt(parsed.totalRealityDrops, 0, 9999999);
+    base.totalEgoDeaths = clampInt(
+      parsed.totalEgoDeaths ?? parsed.totalRealityDrops,
+      0,
+      9999999
+    );
 
     if (parsed.upgrades && typeof parsed.upgrades === 'object') {
       for (const def of META_UPGRADES) {
@@ -414,6 +489,22 @@ export function loadMetaSave(): MetaSave {
           def.maxRank
         );
       }
+    }
+
+    const unlockedSet = new Set<WeaponId>(['blade', 'daggers']);
+    if (Array.isArray(parsed.unlockedWeapons)) {
+      for (const entry of parsed.unlockedWeapons) {
+        if (isWeaponId(entry)) {
+          unlockedSet.add(entry);
+        }
+      }
+    }
+    base.unlockedWeapons = Array.from(unlockedSet);
+
+    if (isWeaponId(parsed.selectedWeapon) && unlockedSet.has(parsed.selectedWeapon)) {
+      base.selectedWeapon = parsed.selectedWeapon;
+    } else {
+      base.selectedWeapon = 'blade';
     }
   } catch {
     return base;
@@ -519,32 +610,40 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
   const serotoninSurge = getRank(build, 'serotonin_surge');
   const lucidAnchor = getRank(build, 'lucid_anchor');
 
-  const phaseDetonation = getRank(build, 'phase_detonation');
+  const egoCascade = getRank(build, 'ego_cascade');
   const surgicalExcision = getRank(build, 'surgical_excision');
-  const gravityScalpel = getRank(build, 'gravity_scalpel');
+  const mantisCalm = getRank(build, 'mantis_calm');
   const opticalRefract = getRank(build, 'optical_refract');
   const temporalSuture = getRank(build, 'temporal_suture');
 
-  const hyperNova = getRank(build, 'hyper_nova');
+  const breakthroughNova = getRank(build, 'breakthrough_nova');
   const jesterSplit = getRank(build, 'jester_split');
   const voidStep = getRank(build, 'void_step');
   const foldCleave = getRank(build, 'fold_cleave');
   const syncCascade = getRank(build, 'sync_cascade');
 
-  const maxHp = 100 + cortexRank * 15;
-  const flipCooldown = Number((1.15 * Math.max(0.4, 1 - 0.12 * tempoRank)).toFixed(3));
-  const coyoteGrace = Number(
-    (0.18 + tempoRank * 0.14 + temporalSuture * 0.06).toFixed(3)
+  const maxHp = 75 + cortexRank * 12;
+  const thresholdGainMult = Number((1.0 + tempoRank * 0.15).toFixed(3));
+  const thresholdDecayMult = Number(
+    (1.0 + tempoRank * 0.12 + [0, 0.25, 0.5, 0.8][mantisCalm]).toFixed(3)
   );
   const deathDefiance = secondThresholdRank >= 1 ? 1 : 0;
 
+  const egoDamage = Math.round(
+    (145 + [0, 45, 95, 155][egoCascade] + [0, 35, 65, 100][breakthroughNova]) *
+      (1 + fractureRank * 0.25)
+  );
+  const egoRadius = 340 + [0, 60, 110, 170][egoCascade];
+  const egoHeal = [0, 14, 24, 36][lucidAnchor];
+  const egoRefundPct = [0, 20, 35, 50][egoCascade];
+
   const slashDamageMult = Number(
-    (1.0 + [0, 0, 0.15, 0.32][foldCleave]).toFixed(3)
+    (1.0 + [0, 0.15, 0.3, 0.48][mantisCalm] + [0, 0, 0.15, 0.32][foldCleave]).toFixed(3)
   );
   const slashArcBonus = [0, 0.22, 0.38, 0.56][synapticEdge];
-  const slashAppliesTag = synapticEdge;
-  const slashHyperWave = foldCleave > 0;
-  const bridgeCritMult = [1.0, 1.45, 1.8, 2.25][surgicalExcision];
+  const slashThresholdBonus = [0, 3, 5, 8][synapticEdge];
+  const slashBreakthroughWave = foldCleave > 0;
+  const crossingCritMult = [1.0, 1.45, 1.8, 2.25][surgicalExcision];
 
   const castBurstCount = opticalRefract === 0 ? 1 : opticalRefract < 3 ? 3 : 4;
   const castPierce = prismLens + (jesterSplit > 1 ? jesterSplit - 1 : 0);
@@ -561,36 +660,42 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
 
   const dashTrailDamage = [0, 18, 30, 45][cortisolDash];
   const dashIFrameBonus = Number(
-    ([0, 0.08, 0.16, 0.24][cortisolDash] + [0, 0.05, 0.1, 0.16][voidStep]).toFixed(3)
+    (
+      [0, 0.08, 0.16, 0.24][cortisolDash] +
+      [0, 0.06, 0.12, 0.18][temporalSuture] +
+      [0, 0.05, 0.1, 0.16][voidStep]
+    ).toFixed(3)
   );
   const dashPerfectSlowMo = temporalSuture > 0;
-  const dashHyperBlink = voidStep > 0;
+  const dashBlinkGap = voidStep > 0;
 
-  const flipLucidShove = [0, 120, 175, 240][lucidAnchor];
-  const flipDetonateDamage = [0, 38, 64, 96][phaseDetonation];
-  const flipHyperShards = [0, 3, 5, 7][hyperNova];
-
-  const dropBlastDamage = [0, 40, 68, 102][gravityScalpel];
-  const dropHeal = [0, 5, 9, 14][gravityScalpel];
+  const breakthroughShards = [0, 3, 5, 7][breakthroughNova];
   const waveClearHeal = [0, 8, 14, 22][serotoninSurge];
 
   const syncDamageScale = Number(
     ([0, 0.1, 0.2, 0.32][serotoninSurge] + [0, 0.22, 0.42, 0.66][syncCascade]).toFixed(3)
   );
   const traceDropMult = Number(
-    (1.0 + fractureRank * 0.25 + [0, 0.2, 0.42, 0.7][syncCascade]).toFixed(3)
+    (1.0 + [0, 0.2, 0.42, 0.7][syncCascade]).toFixed(3)
   );
 
+  const weapon = getWeaponById(meta?.selectedWeapon ?? 'blade');
+
   return {
+    weapon,
     maxHp,
-    flipCooldown,
-    coyoteGrace,
+    thresholdGainMult,
+    thresholdDecayMult,
     deathDefiance,
+    egoDamage,
+    egoRadius,
+    egoHeal,
+    egoRefundPct,
     slashDamageMult,
     slashArcBonus,
-    slashAppliesTag,
-    slashHyperWave,
-    bridgeCritMult,
+    slashThresholdBonus,
+    slashBreakthroughWave,
+    crossingCritMult,
     castBurstCount,
     castPierce,
     mirrorExtraRays,
@@ -599,12 +704,8 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
     dashTrailDamage,
     dashIFrameBonus,
     dashPerfectSlowMo,
-    dashHyperBlink,
-    flipLucidShove,
-    flipDetonateDamage,
-    flipHyperShards,
-    dropBlastDamage,
-    dropHeal,
+    dashBlinkGap,
+    breakthroughShards,
     waveClearHeal,
     syncDamageScale,
     traceDropMult,
