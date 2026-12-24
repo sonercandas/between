@@ -498,6 +498,17 @@ body.touch-active .hud-bottom {
   display: none !important;
 }
 
+/* Floating stick: the whole left side is a touch area; the stick spawns under the thumb */
+.move-zone {
+  position: absolute;
+  left: 0;
+  top: 16%;
+  bottom: 0;
+  width: 46%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
 .stick-zone {
   position: absolute;
   left: max(20px, env(safe-area-inset-left));
@@ -507,8 +518,29 @@ body.touch-active .hud-bottom {
   border-radius: 50%;
   background: rgba(11, 14, 24, 0.32);
   border: 3px solid rgba(0, 229, 255, 0.78);
-  pointer-events: auto;
-  touch-action: none;
+  pointer-events: none;
+  opacity: 0.38;
+  transition: opacity 0.18s ease;
+}
+
+.stick-zone::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(0, 229, 255, 0.45);
+  pointer-events: none;
+}
+
+.stick-zone.floating {
+  opacity: 1;
+  bottom: auto;
+  transition: none;
 }
 
 .stick-knob {

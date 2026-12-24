@@ -726,34 +726,60 @@ hudEgoChip.addEventListener('click', () => {
 });
 
 // Touch Controls Wiring (Twin-input virtual stick + Hold-to-attack Slash/Cast + Ego Death/Dash)
+// Floating stick: base spawns where the thumb lands inside the left move-zone.
+const moveZone = document.getElementById('move-zone')!;
 const stickZone = document.getElementById('stick-zone')!;
 const stickKnob = document.getElementById('stick-knob')!;
 let stickPointerId: number | null = null;
+let stickCx = 0; // base center, in move-zone local px
+let stickCy = 0;
+
+function placeStickBase(localX: number, localY: number): void {
+  const size = stickZone.offsetWidth || 126;
+  stickCx = localX;
+  stickCy = localY;
+  stickZone.style.left = `${localX - size * 0.5}px`;
+  stickZone.style.top = `${localY - size * 0.5}px`;
+}
 
 function handleStick(clientX: number, clientY: number): void {
-  const rect = stickZone.getBoundingClientRect();
-  const cx = rect.left + rect.width * 0.5;
-  const cy = rect.top + rect.height * 0.5;
-  const maxR = rect.width * 0.38;
-  let dx = clientX - cx;
-  let dy = clientY - cy;
+  const zr = moveZone.getBoundingClientRect();
+  const lx = clientX - zr.left;
+  const ly = clientY - zr.top;
+  const maxR = (stickZone.offsetWidth || 126) * 0.38;
+  const deadR = maxR * 0.24; // ~11.5px center dead circle
+  let dx = lx - stickCx;
+  let dy = ly - stickCy;
   const dist = Math.hypot(dx, dy);
   if (dist > maxR) {
+    // Drag the base along so the thumb never "falls off" the stick
+    const over = dist - maxR;
+    placeStickBase(stickCx + (dx / dist) * over, stickCy + (dy / dist) * over);
     dx = (dx / dist) * maxR;
     dy = (dy / dist) * maxR;
   }
   stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-  engine.setTouchMove(dx / maxR, dy / maxR);
+  if (dist <= deadR) {
+    engine.setTouchMove(0, 0);
+  } else {
+    const clamped = Math.min(dist, maxR);
+    const norm = (clamped - deadR) / (maxR - deadR);
+    engine.setTouchMove((dx / clamped) * norm, (dy / clamped) * norm);
+  }
 }
 
-stickZone.addEventListener('pointerdown', (e) => {
+moveZone.addEventListener('pointerdown', (e) => {
+  if (stickPointerId !== null) return;
   e.preventDefault();
   audio.unlock();
   stickPointerId = e.pointerId;
-  stickZone.setPointerCapture(e.pointerId);
+  try { moveZone.setPointerCapture(e.pointerId); } catch { /* ignore if pointer inactive */ }
+  const zr = moveZone.getBoundingClientRect();
+  stickZone.classList.add('floating');
+  placeStickBase(e.clientX - zr.left, e.clientY - zr.top);
   handleStick(e.clientX, e.clientY);
 });
-stickZone.addEventListener('pointermove', (e) => {
+moveZone.addEventListener('pointermove', (e) => {
   if (e.pointerId !== stickPointerId) return;
   handleStick(e.clientX, e.clientY);
 });
@@ -761,10 +787,13 @@ const resetStick = (e: PointerEvent) => {
   if (e.pointerId !== stickPointerId) return;
   stickPointerId = null;
   stickKnob.style.transform = 'translate(0px, 0px)';
+  stickZone.classList.remove('floating');
+  stickZone.style.left = '';
+  stickZone.style.top = '';
   engine.setTouchMove(0, 0);
 };
-stickZone.addEventListener('pointerup', resetStick);
-stickZone.addEventListener('pointercancel', resetStick);
+moveZone.addEventListener('pointerup', resetStick);
+moveZone.addEventListener('pointercancel', resetStick);
 
 function bindHoldButton(id: string, fn: () => void, intervalMs = 110): void {
   const el = document.getElementById(id)!;
