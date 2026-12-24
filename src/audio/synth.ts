@@ -6,6 +6,7 @@
 export type MusicMode = 'title' | 'explore' | 'combat' | 'boss' | 'entity';
 export type VoiceMode = 'entity' | 'subtle' | 'off';
 export type VoiceKind = 'mantis' | 'elf' | 'log' | 'boss';
+export type FrequencyMode = 'lucid' | 'hyperspace';
 
 interface ChordBar {
   root: number;       // Bass root Hz (octave 1/2)
@@ -74,12 +75,12 @@ const PROGRESSION_8_BARS: ChordBar[] = [
   },
 ];
 
-class AudioEngine {
+export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterComp: DynamicsCompressorNode | null = null;
   private master: GainNode | null = null;
 
-  // Music FX bus: Dynamic Lowpass + Stereo Delay + Convolution Reverb
+  // Music FX bus: Dynamic Lowpass + Stereo Delay + Shimmer + Convolution Reverb
   private musicFilter: BiquadFilterNode | null = null;
   private musicDry: GainNode | null = null;
   private musicReverbSend: GainNode | null = null;
@@ -88,6 +89,9 @@ class AudioEngine {
   private delayOut: GainNode | null = null;
   private delayL: DelayNode | null = null;
   private delayR: DelayNode | null = null;
+  private delayFbL: GainNode | null = null;
+  private delayFbR: GainNode | null = null;
+  private shimmerGain: GainNode | null = null;
 
   // Track mix buses
   private padBus: GainNode | null = null;
@@ -114,6 +118,7 @@ class AudioEngine {
   private slowMoAmt = 0;
   private intensity = 0.2;
   private musicMode: MusicMode = 'title';
+  private frequency: FrequencyMode = 'lucid';
 
   // Entity vocalization state
   private voiceMode: VoiceMode = 'entity';
@@ -182,13 +187,13 @@ class AudioEngine {
     this.musicReverbSend.connect(this.musicConvolver);
     this.musicConvolver.connect(this.musicFilter);
 
-    // Music Ping-Pong Stereo Delay
+    // Music Ping-Pong Stereo Delay + Hyperspace Shimmer
     this.delaySend = ctx.createGain();
-    this.delaySend.gain.value = 0.28;
+    this.delaySend.gain.value = 0.22;
     this.delayL = ctx.createDelay(1.5);
     this.delayR = ctx.createDelay(1.5);
-    this.delayL.delayTime.value = 0.277;
-    this.delayR.delayTime.value = 0.416;
+    this.delayL.delayTime.value = 0.255;
+    this.delayR.delayTime.value = 0.382;
 
     const fbFilterL = ctx.createBiquadFilter();
     fbFilterL.type = 'lowpass';
@@ -197,10 +202,10 @@ class AudioEngine {
     fbFilterR.type = 'lowpass';
     fbFilterR.frequency.value = 2100;
 
-    const fbGainL = ctx.createGain();
-    fbGainL.gain.value = 0.34;
-    const fbGainR = ctx.createGain();
-    fbGainR.gain.value = 0.34;
+    this.delayFbL = ctx.createGain();
+    this.delayFbL.gain.value = 0.24;
+    this.delayFbR = ctx.createGain();
+    this.delayFbR.gain.value = 0.24;
 
     const merger = ctx.createChannelMerger(2);
     this.delayOut = ctx.createGain();
@@ -208,18 +213,28 @@ class AudioEngine {
 
     this.delaySend.connect(this.delayL);
     this.delayL.connect(fbFilterL);
-    fbFilterL.connect(fbGainL);
-    fbGainL.connect(this.delayR);
+    fbFilterL.connect(this.delayFbL);
+    this.delayFbL.connect(this.delayR);
 
     this.delayR.connect(fbFilterR);
-    fbFilterR.connect(fbGainR);
-    fbGainR.connect(this.delayL);
+    fbFilterR.connect(this.delayFbR);
+    this.delayFbR.connect(this.delayL);
 
     this.delayL.connect(merger, 0, 0);
     this.delayR.connect(merger, 0, 1);
     merger.connect(this.delayOut);
     this.delayOut.connect(this.musicFilter);
     this.delayOut.connect(this.musicReverbSend);
+
+    // Stereo shimmer wash (active in Hyperspace frequency)
+    const shimmerHp = ctx.createBiquadFilter();
+    shimmerHp.type = 'highpass';
+    shimmerHp.frequency.value = 1450;
+    this.shimmerGain = ctx.createGain();
+    this.shimmerGain.gain.value = 0.0;
+    this.delayOut.connect(shimmerHp);
+    shimmerHp.connect(this.shimmerGain);
+    this.shimmerGain.connect(this.musicReverbSend);
 
     // 5 Track mix buses
     this.padBus = ctx.createGain();
@@ -302,19 +317,33 @@ class AudioEngine {
     return buf;
   }
 
-  public toggleMute(): boolean {
-    this.muted = !this.muted;
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
     if (this.muted) {
       this.stopSpeech();
     }
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(this.muted ? 0 : 0.38, this.ctx.currentTime, 0.04);
     }
+  }
+
+  public toggleMute(): boolean {
+    this.setMuted(!this.muted);
     return this.muted;
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public setIntensity(intensity: number): void {
+    this.intensity = Math.max(0, Math.min(1, intensity));
+    this.applyAtmosphere(false);
+  }
+
+  public setSlowMo(slowMo: number): void {
+    this.slowMoAmt = Math.max(0, Math.min(1, slowMo));
+    this.applyAtmosphere(false);
   }
 
   public setAtmosphere(intensity: number, slowMo: number) {
@@ -323,10 +352,18 @@ class AudioEngine {
     this.applyAtmosphere(false);
   }
 
+  public setFrequency(freq: FrequencyMode): void {
+    if (this.frequency === freq) return;
+    this.frequency = freq;
+    this.applyMusicModeMix(false);
+    this.applyAtmosphere(false);
+  }
+
   private applyAtmosphere(immediate: boolean) {
     if (!this.musicFilter || !this.ctx) return;
     const now = this.ctx.currentTime;
-    const tc = immediate ? 0.001 : 0.09;
+    const tc = immediate ? 0.001 : 0.11;
+    const isHyper = this.frequency === 'hyperspace';
 
     const modeBase =
       this.musicMode === 'boss'
@@ -339,20 +376,34 @@ class AudioEngine {
               ? 1650
               : 1450;
 
-    const openFreq = modeBase + this.intensity * 1900;
+    // Lucid = crisp open clarity; Hyperspace = resonant psychedelic sweep
+    const openFreq = modeBase + this.intensity * 1900 + (isHyper ? -180 : 320);
     const targetFreq =
       this.slowMoAmt > 0.08
         ? Math.max(290, openFreq * (1 - this.slowMoAmt * 0.86))
         : openFreq;
-    const targetQ = this.slowMoAmt > 0.08 ? 2.6 : 1.4 + this.intensity * 0.8;
+    const baseQ = isHyper ? 2.85 : 1.15;
+    const targetQ = this.slowMoAmt > 0.08 ? baseQ + 1.2 : baseQ + this.intensity * 0.75;
 
     this.musicFilter.frequency.setTargetAtTime(targetFreq, now, tc);
     this.musicFilter.Q.setTargetAtTime(targetQ, now, tc);
 
     if (this.delayL && this.delayR) {
       const stretch = 1 + this.slowMoAmt * 0.35;
-      this.delayL.delayTime.setTargetAtTime(0.277 * stretch, now, 0.12);
-      this.delayR.delayTime.setTargetAtTime(0.416 * stretch, now, 0.12);
+      const baseL = isHyper ? 0.295 : 0.255;
+      const baseR = isHyper ? 0.445 : 0.382;
+      this.delayL.delayTime.setTargetAtTime(baseL * stretch, now, 0.14);
+      this.delayR.delayTime.setTargetAtTime(baseR * stretch, now, 0.14);
+    }
+
+    if (this.delaySend && this.delayFbL && this.delayFbR) {
+      this.delaySend.gain.setTargetAtTime(isHyper ? 0.42 : 0.18, now, 0.14);
+      this.delayFbL.gain.setTargetAtTime(isHyper ? 0.48 : 0.22, now, 0.14);
+      this.delayFbR.gain.setTargetAtTime(isHyper ? 0.48 : 0.22, now, 0.14);
+    }
+
+    if (this.shimmerGain) {
+      this.shimmerGain.gain.setTargetAtTime(isHyper ? 0.28 : 0.0, now, 0.16);
     }
   }
 
@@ -369,6 +420,7 @@ class AudioEngine {
     }
     const now = this.ctx.currentTime;
     const tc = immediate ? 0.01 : 0.35;
+    const isHyper = this.frequency === 'hyperspace';
 
     let pad = 0.24;
     let drum = 0.0;
@@ -420,13 +472,14 @@ class AudioEngine {
         break;
     }
 
-    this.padBus.gain.setTargetAtTime(pad, now, tc);
+    const freqReverbMul = isHyper ? 1.42 : 0.72;
+    this.padBus.gain.setTargetAtTime(pad * (isHyper ? 1.15 : 0.92), now, tc);
     this.drumBus.gain.setTargetAtTime(drum, now, tc);
     this.bassBus.gain.setTargetAtTime(bass, now, tc);
-    this.arpBus.gain.setTargetAtTime(arp, now, tc);
+    this.arpBus.gain.setTargetAtTime(arp * (isHyper ? 1.12 : 0.98), now, tc);
     this.leadBus.gain.setTargetAtTime(lead, now, tc);
     if (this.musicReverbSend) {
-      this.musicReverbSend.gain.setTargetAtTime(reverb, now, tc);
+      this.musicReverbSend.gain.setTargetAtTime(Math.min(0.75, reverb * freqReverbMul), now, tc);
     }
   }
 
@@ -963,12 +1016,151 @@ class AudioEngine {
     this.tone(connect ? 587.33 : 330, 0.09, 'triangle', 0.13, connect ? 880 : 220, 0.32);
   }
 
+  public sfxSlash(comboIdx = 0): void {
+    this.slash(comboIdx);
+  }
+
+  public sfxCast(): void {
+    this.cast();
+  }
+
+  public sfxDash(): void {
+    this.dash();
+  }
+
+  public sfxHit(crit = false): void {
+    this.hit(crit);
+  }
+
+  public sfxKill(): void {
+    this.noiseBurst(0.16, 'bandpass', 2400, 320, 1.8, 0.26, 0.45);
+    this.tone(360, 0.18, 'sawtooth', 0.17, 58, 0.35);
+    this.tone(1174.66, 0.14, 'triangle', 0.12, 1760, 0.55, 0.02);
+    this.tone(2349.32, 0.12, 'sine', 0.08, 1980, 0.6, 0.045);
+  }
+
+  public sfxParry(): void {
+    this.deflect();
+  }
+
+  public sfxHurt(): void {
+    this.hurt();
+  }
+
+  public sfxUi(positive = true): void {
+    this.hexClick(positive);
+  }
+
+  public sfxBoss(): void {
+    this.noiseBurst(0.38, 'lowpass', 920, 140, 1.8, 0.22, 0.6);
+    this.tone(55.0, 0.65, 'sawtooth', 0.24, 36.71, 0.6);
+    this.tone(110.0, 0.55, 'triangle', 0.16, 73.42, 0.62, 0.03);
+    this.tone(440.0, 0.42, 'sine', 0.11, 415.3, 0.68, 0.08);
+  }
+
+  public sfxPhaseFlip(to: FrequencyMode): void {
+    if (this.muted || !this.ctx || !this.sfxBus) return;
+    if (to === 'hyperspace') {
+      // Sharp comic-slice phase-inversion sweep upward into Hyperspace
+      this.noiseBurst(0.14, 'bandpass', 1400, 5400, 3.4, 0.24, 0.48);
+      this.tone(360, 0.13, 'triangle', 0.16, 1080, 0.45);
+      this.tone(587.33, 0.16, 'sine', 0.12, 880, 0.58, 0.02);
+      this.tone(880.0, 0.18, 'triangle', 0.1, 1479.98, 0.62, 0.042);
+      this.tone(1479.98, 0.2, 'sine', 0.08, 1760.0, 0.66, 0.064);
+    } else {
+      // Crisp clinical downward lock into Lucid clarity
+      this.noiseBurst(0.12, 'bandpass', 4600, 920, 3.2, 0.22, 0.32);
+      this.tone(1320, 0.12, 'triangle', 0.16, 440, 0.36);
+      this.tone(2400, 0.06, 'sine', 0.11, 1760, 0.34, 0.015);
+      this.tone(293.66, 0.14, 'sine', 0.14, 293.66, 0.26, 0.045);
+    }
+  }
+
+  public sfxRealityDrop(): void {
+    if (this.muted || !this.ctx || !this.sfxBus) return;
+    // Descending pitch-drop whoosh
+    this.noiseBurst(0.32, 'bandpass', 3000, 160, 2.4, 0.24, 0.55);
+    this.tone(880, 0.26, 'sawtooth', 0.14, 62, 0.38);
+    this.tone(520, 0.24, 'triangle', 0.12, 55, 0.35);
+
+    // Deep sub-bass abyss thud
+    this.tone(115, 0.34, 'sine', 0.3, 34, 0.3, 0.14);
+    this.noiseBurst(0.14, 'lowpass', 380, 70, 1.4, 0.24, 0.35, 0.14);
+
+    // Bright high reward chime
+    this.tone(1174.66, 0.26, 'sine', 0.14, 1185, 0.65, 0.17);
+    this.tone(1760.0, 0.28, 'sine', 0.13, 1775, 0.68, 0.22);
+    this.tone(2349.32, 0.32, 'triangle', 0.11, 2360, 0.72, 0.27);
+  }
+
+  public sfxPrismSplit(): void {
+    if (this.muted || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // Crystalline 3-note harmonic shimmer chord when Cast splits through a Prism Mirror
+    this.noiseBurst(0.06, 'bandpass', 3800, 6800, 4.5, 0.12, 0.55);
+    const notes = [1046.5, 1567.98, 2093.0];
+    const pans = [-0.48, 0, 0.48];
+
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.024;
+      const dur = 0.26;
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'sine';
+      o2.type = 'triangle';
+      o1.frequency.setValueAtTime(freq, t);
+      o2.frequency.setValueAtTime(freq * 2.0, t);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0008, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + dur);
+
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.32;
+
+      o1.connect(g);
+      o2.connect(g2);
+      g2.connect(g);
+
+      if (typeof ctx.createStereoPanner === 'function') {
+        const p = ctx.createStereoPanner();
+        p.pan.value = pans[idx];
+        g.connect(p);
+        p.connect(this.sfxBus!);
+      } else {
+        g.connect(this.sfxBus!);
+      }
+
+      if (this.sfxReverbSend) {
+        const rg = ctx.createGain();
+        rg.gain.value = 0.68;
+        g.connect(rg);
+        rg.connect(this.sfxReverbSend);
+      }
+
+      o1.start(t);
+      o2.start(t);
+      o1.stop(t + dur + 0.02);
+      o2.stop(t + dur + 0.02);
+    });
+  }
+
   // ===========================================================================
   // NON-VERBAL ENTITY VOCALIZATION (Hollow Knight / Katana ZERO / HLD Style)
   // ===========================================================================
 
   public getVoiceMode(): VoiceMode {
     return this.voiceMode;
+  }
+
+  public setVoiceMode(mode: VoiceMode): void {
+    this.voiceMode = mode;
+    if (mode === 'off') {
+      this.stopSpeech();
+    }
   }
 
   public cycleVoiceMode(): VoiceMode {
@@ -1037,7 +1229,13 @@ class AudioEngine {
     this.voiceTick(kind);
   }
 
-  public speakLine(kind: VoiceKind, text: string, onEnd?: () => void) {
+  public speakLine(kind: VoiceKind, text: string, onEnd?: () => void): void;
+  public speakLine(text: string, kind: VoiceKind, onEnd?: () => void): void;
+  public speakLine(arg1: VoiceKind | string, arg2: string | VoiceKind, onEnd?: () => void): void {
+    const isKindFirst = arg1 === 'mantis' || arg1 === 'elf' || arg1 === 'log' || arg1 === 'boss';
+    const kind: VoiceKind = (isKindFirst ? arg1 : arg2) as VoiceKind;
+    const text: string = isKindFirst ? (arg2 as string) : (arg1 as string);
+
     this.stopSpeech();
     const seq = this.speechSeq;
     const cleaned = text.trim();
@@ -1555,3 +1753,4 @@ class AudioEngine {
 }
 
 export const SFX = new AudioEngine();
+export const audio = SFX;

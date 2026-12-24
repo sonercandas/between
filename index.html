@@ -3,94 +3,131 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>BETWEEN — Milestone 1 Vertical Slice</title>
+  <title>BETWEEN — Two-Frequency Action Roguelike</title>
 </head>
-<body>
+<body class="freq-lucid">
   <div id="viewport">
-    <canvas id="game-canvas" width="960" height="540"></canvas>
+    <canvas id="game-canvas"></canvas>
 
-    <!-- TOP COSMIC HUD -->
+    <!-- TOP GRAPHIC-NOVEL HUD -->
     <div class="hud-top hidden" id="hud-top">
-      <div class="hud-bars">
-        <div class="bar-row">
-          <span class="bar-lbl">INTEGRITY</span>
-          <div class="bar-track"><div class="bar-fill bar-hp" id="bar-hp" style="width:100%"></div></div>
-          <span class="bar-val" id="val-hp">100</span>
+      <div class="hud-left">
+        <div class="hud-chap-strip">
+          <span class="chap-tag" id="hud-chap">CH. I</span>
+          <span class="chap-room" id="hud-room">SYNAPTIC ANTECHAMBER</span>
+          <span class="wave-pill" id="hud-wave">WAVE 1/2</span>
         </div>
-        <div class="bar-row">
-          <span class="bar-lbl">RESONANCE</span>
-          <div class="bar-track"><div class="bar-fill bar-res" id="bar-res" style="width:20%"></div></div>
-          <span class="bar-val" id="val-res">20%</span>
-        </div>
-        <div class="bar-row">
-          <span class="bar-lbl">3RD EYE</span>
-          <div class="bar-track"><div class="bar-fill bar-foc" id="bar-foc" style="width:100%"></div></div>
-          <span class="bar-val" id="val-foc">100</span>
+        <div class="hud-vitals">
+          <div class="hp-box">
+            <div class="hp-fill" id="bar-hp" style="width:100%"></div>
+            <span class="hp-text" id="val-hp">HP 100 / 100</span>
+          </div>
+          <div class="sync-badge" id="hud-sync">SYNC ×1.0</div>
+          <div class="freq-pill" id="hud-freq">LUCID</div>
+          <div class="trace-pill" id="hud-traces">◈ 0</div>
         </div>
       </div>
 
-      <div class="hud-center">
-        <div class="hc-chap" id="hud-chap">CH. I · THE THRESHOLD</div>
-        <div class="hc-room" id="hud-room">SYNAPTIC ANTECHAMBER</div>
-      </div>
-
-      <div class="hud-actions">
-        <button class="bw-btn" id="btn-lattice">LATTICE [TAB]</button>
-        <button class="bw-btn" id="btn-map">4 CHAPTERS</button>
-        <button class="bw-btn" id="btn-touch">TOUCH</button>
-        <button class="bw-btn" id="btn-mute">♪</button>
+      <div class="hud-right">
+        <button class="zine-btn" id="btn-build" title="Inspect Active Boons">BOONS</button>
+        <button class="zine-btn" id="btn-chapters" title="4-Chapter Roadmap">4 CHAPTERS</button>
+        <button class="zine-btn" id="btn-touch" title="Toggle Touch Controls">TOUCH</button>
+        <button class="zine-btn" id="btn-voice" title="Cycle Entity Audio">AUDIO: ENTITY</button>
+        <button class="zine-btn" id="btn-mute" title="Mute Sound">♪</button>
       </div>
     </div>
 
-    <!-- BOSS BAR -->
-    <div class="boss-bar-wrap hidden" id="boss-bar">
-      <div class="boss-name" id="boss-name">THE DEFAULT MODE</div>
+    <!-- BOSS HEALTH BAR -->
+    <div class="boss-banner hidden" id="boss-bar">
+      <div class="boss-title" id="boss-name">THE DEFAULT MODE</div>
       <div class="boss-track"><div class="boss-fill" id="boss-fill" style="width:100%"></div></div>
     </div>
 
-    <!-- BOTTOM CONTROLS HINT -->
-    <div class="hud-controls-tip hidden" id="hud-tip">
-      WASD MOVE · MOUSE AIM · L-CLICK SLASH/DEFLECT · R-CLICK CAST · SPACE DASH · HOLD Q SLOW-MO · E BREAKTHROUGH
+    <!-- BOTTOM-LEFT ROGUELIKE ACTIVE LOADOUT STRIP (4 VERBS + FLIP COOLDOWN) -->
+    <div class="hud-bottom hidden" id="hud-bottom">
+      <div class="loadout-strip" id="loadout-strip">
+        <div class="verb-chip" data-slot="slash">
+          <span class="vc-key">LMB</span>
+          <span class="vc-name">SLASH</span>
+          <span class="vc-pips" id="pips-slash"></span>
+        </div>
+        <div class="verb-chip" data-slot="cast">
+          <span class="vc-key">RMB</span>
+          <span class="vc-name">CAST</span>
+          <span class="vc-pips" id="pips-cast"></span>
+        </div>
+        <div class="verb-chip flip-chip" id="hud-flip-chip" data-slot="flip">
+          <div class="flip-cd-mask" id="flip-cd-mask"></div>
+          <span class="vc-key">SPACE</span>
+          <span class="vc-name">⚡ FLIP</span>
+          <span class="vc-pips" id="pips-flip"></span>
+        </div>
+        <div class="verb-chip" data-slot="dash">
+          <span class="vc-key">SHIFT</span>
+          <span class="vc-name">DASH</span>
+          <span class="vc-pips" id="pips-dash"></span>
+        </div>
+      </div>
+      <div class="controls-tip" id="hud-tip">
+        WASD MOVE · AIM MOUSE · L-CLICK SLASH/DEFLECT · R-CLICK CAST (HIT PRISM MIRRORS!) · SPACE FLIP REALITY · SHIFT DASH
+      </div>
     </div>
 
-    <!-- ANDROID LANDSCAPE TOUCH CONTROLS -->
+    <!-- RESPONSIVE LANDSCAPE TOUCH CONTROLS -->
     <div class="touch-layer hidden" id="touch-layer">
-      <div class="stick-zone" id="stick-zone"><div class="stick-knob" id="stick-knob"></div></div>
+      <div class="stick-zone" id="stick-zone">
+        <div class="stick-knob" id="stick-knob"></div>
+      </div>
       <div class="touch-btns">
+        <button class="t-btn t-flip" id="t-flip">⚡ FLIP</button>
         <button class="t-btn t-slash" id="t-slash">SLASH</button>
         <button class="t-btn t-cast" id="t-cast">CAST</button>
         <button class="t-btn t-dash" id="t-dash">DASH</button>
-        <button class="t-btn t-eye" id="t-eye">EYE / VEIL</button>
       </div>
     </div>
 
-    <!-- TITLE SCREEN -->
+    <!-- TITLE SCREEN (OPTION-A GRAPHIC NOVEL SPLIT: LUCID <-> HYPERSPACE) -->
     <div class="overlay" id="title-overlay">
+      <div class="title-split-bg"></div>
       <div class="title-card">
-        <div class="title-kicker">MILESTONE 1 VERTICAL SLICE · 4 CHAPTERS</div>
-        <div class="title-logo">BETWEEN</div>
+        <div class="title-top-row">
+          <span class="title-kicker">TWO-FREQUENCY PSYCHEDELIC ROGUELIKE · 4 CHAPTERS</span>
+          <span class="title-traces" id="title-traces">◈ 0 TRACES</span>
+        </div>
+        <div class="title-logo-wrap">
+          <h1 class="title-logo">BETWEEN</h1>
+          <div class="title-stamp">LUCID ⇄ HYPERSPACE</div>
+        </div>
         <p class="title-sub">
-          A cosmic psychedelic action-roguelike. Is it only neurochemistry misfiring inside your skull—or does crossing the DMT threshold open a real door to what is watching from outside?
+          Neurochemistry firing inside a clinical dream-lab—or an open doorway to what watches from Hyperspace?
+          Flip reality mid-fight to ghost enemy bullets, vanish phase bridges beneath foes for <b>REALITY DROP!!</b> kills, and shatter bolts through Prism Mirrors.
         </p>
         <div class="title-pillars">
-          <div class="tp-card"><b style="color:#f0b84c">HADES × KATANA ZERO</b>Manual-aim 3-hit Prism Blade combos, bullet deflects, Phase Dash & Third-Eye slow-mo.</div>
-          <div class="tp-card"><b style="color:#58e8ff">19-HEX LATTICE</b>Wire Neurochemical & Entity Hexes around SLASH, CAST & DASH ports for runaway builds.</div>
-          <div class="tp-card"><b style="color:#5effb0">REAL ENTITIES</b>Mantis lab observers & flickering Machine Elves who bless you—or downright ignore you.</div>
+          <div class="tp-card tp-lucid">
+            <b>TWO-FREQUENCY FLIP</b>
+            <span>Snap between <i>Lucid</i> &amp; <i>Hyperspace</i> mid-combat. Opposite-phase bullets turn harmless; vanished bridges drop enemies into the abyss.</span>
+          </div>
+          <div class="tp-card tp-hyper">
+            <b>PROCEDURAL ARENAS</b>
+            <span>Twin floating slabs, ring coliseums, forked terraces, and Prism Mirror halls—every chamber plays differently.</span>
+          </div>
+          <div class="tp-card tp-entity">
+            <b>BOONS &amp; SANCTUARY</b>
+            <span>Draft synergistic Boons from Mantis Observers &amp; Machine Elves during runs; spend Traces between runs for permanent upgrades.</span>
+          </div>
         </div>
-        <div style="display:flex;gap:10px;justify-content:center;margin-top:4px;">
-          <button class="bw-btn primary" id="btn-start" style="padding:10px 26px;font-size:12px;">ENTER THE THRESHOLD</button>
-          <button class="bw-btn" id="btn-title-chapters" style="padding:10px 16px;font-size:11px;">4-CHAPTER ROADMAP</button>
+        <div class="title-actions">
+          <button class="zine-btn primary big" id="btn-start">ENTER THE THRESHOLD</button>
+          <button class="zine-btn accent big" id="btn-title-sanctuary">SANCTUARY UPGRADES</button>
+          <button class="zine-btn big" id="btn-title-chapters">4 CHAPTERS</button>
         </div>
       </div>
     </div>
-
-    <!-- 19-HEX LATTICE WORKBENCH OVERLAY -->
-    <div class="overlay hidden" id="workbench-overlay"></div>
 
     <!-- ENTITY DIALOGUE OVERLAY -->
     <div class="overlay hidden" id="dialogue-overlay"></div>
 
-    <!-- REWARD DRAFT / 4-CHAPTER MAP / END OVERLAY -->
+    <!-- GENERAL MODAL (BOON INSPECTOR / 4 CHAPTERS / RUN SUMMARY) -->
     <div class="overlay hidden" id="modal-overlay"></div>
   </div>
   <script type="module" src="/src/main.ts"></script>

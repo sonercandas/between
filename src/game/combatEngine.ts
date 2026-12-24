@@ -1,1516 +1,1671 @@
-import { CompiledPortChain } from '../data/hexCatalog';
-import { PointLight, ShaderParams, WebGLPixelPipeline } from '../engine/webglPost';
-import { SFX } from '../audio/synth';
+import { audio } from '../audio/synth';
+import { CombatModifiers } from '../data/roguelikeProgression';
+import {
+  EnemyKind,
+  GraphicRenderer,
+  RenderBeam,
+  RenderBullet,
+  RenderCallout,
+  RenderEnemy,
+  RenderFallingUnit,
+  RenderParticle,
+  RenderPlayer,
+  RenderSnapshot,
+} from './graphicRenderer';
+import {
+  Frequency,
+  StageLayout,
+  findNearestSolidPoint,
+  generateStage,
+  isOnPhaseBridge,
+  isPointSupported,
+} from './stageGenerator';
 
-export type EnemyKind = 'loop' | 'spike' | 'weaver' | 'sentinel' | 'boss_default';
-
-export interface PlayerState {
-  x: number; y: number;
-  vx: number; vy: number;
-  aimAngle: number;
-  hp: number; maxHp: number;
-  resonance: number; // 0..100 (100 = Breakthrough Ready!)
-  breakthroughTimer: number; // >0 = active Breakthrough Surge
-  focus: number; // 0..100 Chronos slow-mo resource
-  dashCd: number; dashTimer: number; dashDx: number; dashDy: number;
-  slashCd: number; slashTimer: number; comboStep: number; comboReset: number;
-  castCd: number;
-  invuln: number;
-  animT: number;
-  facing: number;
-}
-
-export interface EnemyEntity {
-  id: number;
-  kind: EnemyKind;
-  x: number; y: number;
-  vx: number; vy: number;
-  hp: number; maxHp: number;
-  radius: number;
-  stateT: number;
-  cd: number;
-  telegraph: number;
-  aimAngle: number;
-  hitFlash: number;
-  spores: number;
-  phase: number;
-}
-
-export interface Projectile {
-  fromPlayer: boolean;
-  deflected?: boolean;
-  isWave?: boolean;
-  x: number; y: number;
-  vx: number; vy: number;
-  dmg: number;
-  radius: number;
-  life: number;
-  pierce: number;
-  color: string;
-  spriteIdx: number; // 0=cyan, 1=gold, 2=crim, 3=mag
-  grazed?: boolean;
-  hitIds: Set<number>;
-  mods?: CompiledPortChain;
-}
-
-export interface SlashArc {
-  x: number; y: number;
-  angle: number;
-  radius: number;
-  spread: number;
-  life: number; maxLife: number;
-  color: string;
-  isEcho?: boolean;
-}
-
-export interface Particle {
-  x: number; y: number;
-  vx: number; vy: number;
-  size: number;
-  color: string;
-  emissive: boolean;
-  life: number; maxLife: number;
-}
-
-export interface Afterimage {
-  x: number; y: number;
-  sx: number; sy: number;
-  flip: boolean;
-  life: number; maxLife: number;
-  tint: string;
-}
-
-export interface FloatingText {
-  x: number; y: number;
-  text: string; color: string;
-  life: number;
-}
-
-export interface Pillar {
-  x: number; y: number; r: number;
-}
-
-export interface DashClone {
-  x: number; y: number; timer: number; dmg: number;
-}
-
-export interface OrbitBlade {
-  angle: number; life: number; dmg: number;
-}
-
-export interface ScheduledEcho {
-  timer: number;
-  fn: () => void;
-}
-
-export interface InputState {
-  moveX: number; moveY: number;
-  aimX: number; aimY: number; // screen or world aim vector
-  usingTouchAim: boolean;
-  slashQueued: boolean;
-  castQueued: boolean;
-  dashQueued: boolean;
-  slowMoHeld: boolean;
-  breakthroughQueued: boolean;
+export interface HudState {
+  hp: number;
+  maxHp: number;
+  freq: Frequency;
+  flipCooldownRatio: number; // 0 = ready, 1 = cooling
+  syncMult: number;
+  traces: number;
+  waveIndex: number;
+  waveCount: number;
+  enemiesAlive: number;
+  stageName: string;
+  stageSubtitle: string;
+  bossName: string | null;
+  bossHpRatio: number;
+  deathDefianceLeft: number;
+  realityDropsRun: number;
 }
 
 export interface CombatCallbacks {
-  onChamberCleared: (aetherEarned: number) => void;
-  onPlayerDefeated: () => void;
-  onEnterPortal: () => void;
+  onHudUpdate: (hud: HudState) => void;
+  onChamberCleared: (stats: { tracesEarned: number; realityDrops: number }) => void;
+  onPlayerDefeated: (stats: { tracesEarned: number; realityDrops: number }) => void;
+}
+
+interface InternalEnemy extends RenderEnemy {
+  aiTimer: number;
+  dashVx: number;
+  dashVy: number;
+  dashTime: number;
+}
+
+interface InternalBullet extends RenderBullet {
+  dmg: number;
+  life: number;
+  hitIds: Set<number>;
+  hitMirrors: Set<string>;
 }
 
 export class CombatEngine {
-  public readonly worldW = 640;
-  public readonly worldH = 384;
-  public readonly padX = 48;
-  public readonly padY = 48;
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private renderer = new GraphicRenderer();
+  private callbacks: CombatCallbacks;
 
-  public player: PlayerState;
-  public enemies: EnemyEntity[] = [];
-  public projectiles: Projectile[] = [];
-  public slashes: SlashArc[] = [];
-  public particles: Particle[] = [];
-  public afterimages: Afterimage[] = [];
-  public floaters: FloatingText[] = [];
-  public clones: DashClone[] = [];
-  public orbitBlades: OrbitBlade[] = [];
-  public echoes: ScheduledEcho[] = [];
-  public shockwaves: { x: number; y: number; r: number; maxR: number; color: string; life: number; maxLife: number }[] = [];
-  public pillars: Pillar[] = [];
-  public braziers: { x: number; y: number }[] = [];
+  private rafId = 0;
+  private lastTs = 0;
+  private running = false;
+  private paused = false;
 
-  public camX = 80; public camY = 57;
-  public shake = 0;
-  public hitStop = 0;
-  public chromaKick = 0;
-  public time = 0;
+  // Input state
+  private keys = new Set<string>();
+  private mouseDownL = false;
+  private mouseDownR = false;
+  private pointerScreen = { x: 480, y: 270 };
+  private aimWorld = { x: 520, y: 300 };
+  private touchMove = { x: 0, y: 0 };
+  private touchAimActive = false;
 
-  public waveIdx = 0;
-  public totalWaves = 2;
-  public chamberCleared = false;
-  public isBossChamber = false;
-  public chamberEntity: 'none' | 'mantis' | 'elf' = 'none';
-  public portalOpen = false;
-  public portalX = 320;
-  public portalY = 58;
-  public aetherCollected = 0;
+  // Combat & Stage state
+  private time = 0;
+  private mods!: CombatModifiers;
+  private stage!: StageLayout;
+  private freq: Frequency = 'lucid';
+  private prevFreq: Frequency = 'lucid';
+  private flipAnim = 0;
+  private flipDir = 1;
+  private flipCooldown = 0;
 
+  private hitStop = 0;
+  private slowMoTimer = 0;
+  private shakeMag = 0;
+  private shakeX = 0;
+  private shakeY = 0;
+
+  private player!: RenderPlayer;
+  private slashCooldown = 0;
+  private castCooldown = 0;
+  private dashCooldown = 0;
+  private slashHitSet = new Set<number>();
+  private deathDefianceLeft = 0;
+
+  private enemies: InternalEnemy[] = [];
+  private falling: RenderFallingUnit[] = [];
+  private bullets: InternalBullet[] = [];
+  private beams: RenderBeam[] = [];
+  private particles: RenderParticle[] = [];
+  private callouts: RenderCallout[] = [];
   private nextEnemyId = 1;
-  private tileMap: number[][] = [];
-  private stars: { x: number; y: number; s: number; ph: number; col: string }[] = [];
-  private dustMotes: { x: number; y: number; vy: number; ph: number; col: string }[] = [];
-  private scarfNodes: { x: number; y: number }[] = [];
-  private chains: Record<'melee' | 'cast' | 'dash', CompiledPortChain>;
-  private diffSheet: HTMLImageElement;
-  private emiSheet: HTMLImageElement;
-  private cb: CombatCallbacks;
 
-  constructor(
-    diffSheet: HTMLImageElement,
-    emiSheet: HTMLImageElement,
-    chains: Record<'melee' | 'cast' | 'dash', CompiledPortChain>,
-    cb: CombatCallbacks
-  ) {
-    this.diffSheet = diffSheet;
-    this.emiSheet = emiSheet;
-    this.chains = chains;
-    this.cb = cb;
+  private waveIndex = 0;
+  private waveCount = 2;
+  private isBossChamber = false;
+  private chamberIndex = 0;
+  private chamberClearedFlag = false;
+  private waveDelayTimer = 0;
 
-    this.player = {
-      x: 320, y: 290, vx: 0, vy: 0, aimAngle: -Math.PI / 2,
-      hp: 100, maxHp: 100, resonance: 20, breakthroughTimer: 0, focus: 100,
-      dashCd: 0, dashTimer: 0, dashDx: 0, dashDy: -1,
-      slashCd: 0, slashTimer: 0, comboStep: 0, comboReset: 0,
-      castCd: 0, invuln: 0, animT: 0, facing: 1
-    };
+  private syncMult = 1.0;
+  private syncDecayTimer = 0;
+  private tracesEarnedChamber = 0;
+  private realityDropsChamber = 0;
+  private realityDropsTotal = 0;
+  private hudEmitAccum = 0;
 
-    for (let i = 0; i < 6; i++) this.scarfNodes.push({ x: 320, y: 290 });
-    for (let i = 0; i < 72; i++) {
-      this.stars.push({
-        x: Math.random() * 480, y: Math.random() * 270,
-        s: Math.random() < 0.25 ? 2 : 1,
-        ph: Math.random() * Math.PI * 2,
-        col: ['#60e0ff', '#f0b84c', '#d866c4', '#b8c4ff'][i % 4]
-      });
-    }
-    for (let i = 0; i < 28; i++) {
-      this.dustMotes.push({
-        x: this.padX + Math.random() * (this.worldW - this.padX * 2),
-        y: this.padY + Math.random() * (this.worldH - this.padY * 2),
-        vy: 4 + Math.random() * 7,
-        ph: Math.random() * Math.PI * 2,
-        col: i % 3 === 0 ? '#ffe184' : (i % 3 === 1 ? '#58e8ff' : '#d866c4')
-      });
-    }
-    this.generateFloorMap();
+  constructor(canvas: HTMLCanvasElement, callbacks: CombatCallbacks) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d')!;
+    this.callbacks = callbacks;
+    this.bindInputs();
   }
 
-  public setCompiledChains(chains: Record<'melee' | 'cast' | 'dash', CompiledPortChain>) {
-    this.chains = chains;
-  }
-
-  private generateFloorMap() {
-    const cols = Math.ceil(this.worldW / 32);
-    const rows = Math.ceil(this.worldH / 32);
-    this.tileMap = [];
-    for (let r = 0; r < rows; r++) {
-      const row: number[] = [];
-      for (let c = 0; c < cols; c++) {
-        // Subtle synaptic inlays framing the arena aisles
-        if ((c === 9 || c === 10) && r >= 2 && r <= rows - 3 && r % 3 === 0) row.push(4);
-        else if (r === 6 && c >= 3 && c <= cols - 4 && c % 3 === 0) row.push(4);
-        else {
-          const h = ((c * 73 + r * 137) % 11);
-          row.push(h < 5 ? 0 : (h < 7 ? 1 : (h < 9 ? 3 : 2)));
-        }
+  public startLoop(): void {
+    if (this.running) return;
+    this.running = true;
+    this.lastTs = performance.now();
+    const tick = (now: number) => {
+      if (!this.running) return;
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastTs) / 1000));
+      this.lastTs = now;
+      if (!this.paused && this.stage) {
+        this.update(rawDt);
       }
-      this.tileMap.push(row);
+      if (this.stage) {
+        this.draw();
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public setPaused(p: boolean): void {
+    this.paused = p;
+    if (p) {
+      this.keys.clear();
+      this.mouseDownL = false;
+      this.mouseDownR = false;
+      this.touchMove.x = 0;
+      this.touchMove.y = 0;
     }
   }
 
-  public startChamber(chamberId: number, isBoss: boolean, waves: number, entity: 'none' | 'mantis' | 'elf' = 'none') {
+  public applyModifiers(mods: CombatModifiers, preserveHpRatio = true): void {
+    const oldRatio = this.player ? this.player.hp / Math.max(1, this.player.maxHp) : 1;
+    this.mods = mods;
+    if (this.player) {
+      this.player.maxHp = mods.maxHp;
+      if (preserveHpRatio) {
+        this.player.hp = Math.min(mods.maxHp, Math.max(this.player.hp, Math.round(oldRatio * mods.maxHp)));
+      }
+    }
+  }
+
+  public healPlayer(amount: number): void {
+    if (!this.player) return;
+    this.player.hp = Math.min(this.player.maxHp, this.player.hp + amount);
+    this.spawnCallout(`+${amount} HP`, this.player.x, this.player.y - 36, '#c6ff00', '#0b0b10', '#ffffff', 0.85);
+    this.emitHud();
+  }
+
+  public getPlayerHp(): number {
+    return this.player ? Math.ceil(this.player.hp) : 100;
+  }
+
+  public initRun(mods: CombatModifiers): void {
+    this.mods = mods;
+    this.deathDefianceLeft = mods.deathDefiance;
+    this.realityDropsTotal = 0;
+    this.syncMult = 1.0;
+    this.player = {
+      x: 200,
+      y: 300,
+      vx: 0,
+      vy: 0,
+      aimAngle: 0,
+      hp: mods.maxHp,
+      maxHp: mods.maxHp,
+      dashTimer: 0,
+      invulnTimer: 0,
+      slashTimer: 0,
+      slashDuration: 0.16,
+      slashAngle: 0,
+      slashDir: 1,
+      slashRadius: 72,
+      hitFlash: 0,
+      coyoteTimer: 0,
+      fallingTimer: 0,
+      runPhase: 0,
+    };
+  }
+
+  public loadChamber(
+    chamberIndex: number,
+    runSeed: number,
+    isBoss: boolean,
+    waves: number,
+    mods: CombatModifiers
+  ): void {
+    this.mods = mods;
+    this.chamberIndex = chamberIndex;
     this.isBossChamber = isBoss;
-    this.chamberEntity = entity;
-    this.totalWaves = waves;
-    this.waveIdx = 0;
-    this.chamberCleared = false;
-    this.portalOpen = false;
+    this.waveCount = isBoss ? 1 : waves;
+    this.waveIndex = 0;
+    this.chamberClearedFlag = false;
+    this.tracesEarnedChamber = 0;
+    this.realityDropsChamber = 0;
+    this.waveDelayTimer = 0.25;
+
+    this.stage = generateStage(chamberIndex, runSeed, isBoss);
+    this.freq = 'lucid';
+    this.prevFreq = 'lucid';
+    this.flipAnim = 0;
+    this.flipCooldown = 0;
+    audio.setFrequency('lucid');
+
     this.enemies = [];
-    this.projectiles = [];
-    this.slashes = [];
-    this.clones = [];
-    this.echoes = [];
-    this.player.x = 320;
-    this.player.y = 300;
+    this.falling = [];
+    this.bullets = [];
+    this.beams = [];
+    this.particles = [];
+    this.callouts = [];
+
+    if (!this.player) this.initRun(mods);
+    this.player.maxHp = mods.maxHp;
+    this.player.hp = Math.min(mods.maxHp, Math.max(1, this.player.hp));
+    this.player.x = this.stage.playerSpawn.x;
+    this.player.y = this.stage.playerSpawn.y;
     this.player.vx = 0;
     this.player.vy = 0;
-    this.player.invuln = 0.6;
+    this.player.dashTimer = 0;
+    this.player.fallingTimer = 0;
+    this.player.coyoteTimer = 0;
+    this.player.invulnTimer = 0.8;
 
-    this.pillars = isBoss
-      ? [{ x: 170, y: 150, r: 14 }, { x: 470, y: 150, r: 14 }, { x: 170, y: 270, r: 14 }, { x: 470, y: 270, r: 14 }]
-      : (entity !== 'none'
-          ? [{ x: 175, y: 190, r: 14 }, { x: 465, y: 190, r: 14 }]
-          : [{ x: 200, y: 185, r: 14 }, { x: 440, y: 185, r: 14 }]);
-
-    this.braziers = [
-      { x: 96, y: 84 }, { x: 544, y: 84 },
-      { x: 96, y: 312 }, { x: 544, y: 312 }
-    ];
-
-    if (waves > 0) this.spawnWave(chamberId);
+    this.spawnWave(0);
+    this.spawnCallout(
+      isBoss ? 'BOSS: THE DEFAULT MODE' : this.stage.name,
+      this.stage.playerSpawn.x,
+      this.stage.playerSpawn.y - 68,
+      isBoss ? '#ff168a' : '#c6ff00',
+      isBoss ? '#ffd500' : '#0b0b10',
+      isBoss ? '#0b0b10' : '#ffffff',
+      1.08
+    );
+    this.paused = false;
+    this.emitHud();
   }
 
-  private spawnWave(chamberId: number) {
-    if (this.isBossChamber) {
-      this.enemies.push({
-        id: this.nextEnemyId++, kind: 'boss_default',
-        x: 320, y: 138, vx: 0, vy: 0,
-        hp: 420, maxHp: 420, radius: 26,
-        stateT: 0, cd: 1.4, telegraph: 0, aimAngle: Math.PI / 2, hitFlash: 0, spores: 0, phase: 1
+  // External touch & keyboard action triggers
+  public setTouchMove(dx: number, dy: number): void {
+    this.touchMove.x = dx;
+    this.touchMove.y = dy;
+    if (Math.hypot(dx, dy) > 0.15) {
+      this.touchAimActive = true;
+    }
+  }
+
+  public triggerSlash(): void {
+    if (this.paused || !this.player || this.player.fallingTimer > 0) return;
+    if (this.slashCooldown > 0) return;
+    this.slashCooldown = 0.26;
+    this.player.slashDuration = 0.15;
+    this.player.slashTimer = this.player.slashDuration;
+    this.player.slashAngle = this.player.aimAngle;
+    this.player.slashDir *= -1;
+    this.player.slashRadius = 74 + this.mods.slashArcBonus;
+    this.slashHitSet.clear();
+
+    // Small forward combat lunge
+    this.player.vx += Math.cos(this.player.aimAngle) * 145;
+    this.player.vy += Math.sin(this.player.aimAngle) * 145;
+    audio.sfxSlash();
+
+    // Boon: Fold Cleave — Hyperspace slashes launch a piercing crescent shockwave across chasms!
+    if (this.freq === 'hyperspace' && this.mods.slashHyperWave) {
+      const a = this.player.aimAngle;
+      this.bullets.push({
+        x: this.player.x + Math.cos(a) * 26,
+        y: this.player.y + Math.sin(a) * 26,
+        vx: Math.cos(a) * 560,
+        vy: Math.sin(a) * 560,
+        r: 13,
+        fromPlayer: true,
+        freq: 'hyperspace',
+        pierceLeft: 3,
+        dmg: 24 * this.getDamageScale(),
+        life: 0.75,
+        hitIds: new Set(),
+        hitMirrors: new Set(),
+        trail: [],
       });
-      this.addFloat(320, 110, 'THE DEFAULT MODE', '#f0b84c');
+    }
+  }
+
+  public triggerCast(): void {
+    if (this.paused || !this.player || this.player.fallingTimer > 0) return;
+    if (this.castCooldown > 0) return;
+    const inZone = this.isPlayerInActiveZone();
+    this.castCooldown = inZone ? 0.22 : 0.34;
+    audio.sfxCast();
+
+    const count = this.mods.castBurstCount;
+    const spread = count > 1 ? 0.17 : 0;
+    for (let i = 0; i < count; i++) {
+      const offset = count > 1 ? (i - (count - 1) * 0.5) * spread : 0;
+      const a = this.player.aimAngle + offset;
+      this.bullets.push({
+        x: this.player.x + Math.cos(a) * 24,
+        y: this.player.y + Math.sin(a) * 24,
+        vx: Math.cos(a) * 760,
+        vy: Math.sin(a) * 760,
+        r: 9,
+        fromPlayer: true,
+        freq: this.freq,
+        pierceLeft: this.mods.castPierce,
+        dmg: (count > 1 ? 14 : 21) * this.getDamageScale(),
+        life: 1.9,
+        hitIds: new Set(),
+        hitMirrors: new Set(),
+        trail: [],
+      });
+    }
+  }
+
+  public triggerDash(): void {
+    if (this.paused || !this.player || this.player.fallingTimer > 0) return;
+    if (this.dashCooldown > 0) return;
+    this.dashCooldown = 0.48;
+    const hyperBlink = this.freq === 'hyperspace' && this.mods.dashHyperBlink;
+    this.player.dashTimer = hyperBlink ? 0.25 : 0.19;
+    this.player.invulnTimer = Math.max(
+      this.player.invulnTimer,
+      this.player.dashTimer + 0.08 + this.mods.dashIFrameBonus
+    );
+    this.player.coyoteTimer = 0;
+
+    let dx = this.getMoveInput().x;
+    let dy = this.getMoveInput().y;
+    if (Math.hypot(dx, dy) < 0.1) {
+      dx = Math.cos(this.player.aimAngle);
+      dy = Math.sin(this.player.aimAngle);
+    }
+    const len = Math.hypot(dx, dy) || 1;
+    const spd = hyperBlink ? 1080 : 900;
+    this.player.vx = (dx / len) * spd;
+    this.player.vy = (dy / len) * spd;
+
+    audio.sfxDash();
+    this.spawnParticles(
+      this.player.x,
+      this.player.y,
+      this.freq === 'lucid' ? '#00e5ff' : '#ffd500',
+      10,
+      'spark'
+    );
+
+    if (hyperBlink) {
+      this.particles.push({
+        x: this.player.x,
+        y: this.player.y,
+        vx: 0,
+        vy: 0,
+        r: 44,
+        color: '#ff168a',
+        life: 0.28,
+        maxLife: 0.28,
+        shape: 'ring',
+      });
+    }
+  }
+
+  public triggerFlip(): void {
+    if (this.paused || !this.player || this.player.fallingTimer > 0) return;
+    if (this.flipCooldown > 0) return;
+
+    this.prevFreq = this.freq;
+    this.freq = this.freq === 'lucid' ? 'hyperspace' : 'lucid';
+    this.flipAnim = 0.001;
+    this.flipDir *= -1;
+    this.flipCooldown = this.mods.flipCooldown;
+    this.hitStop = 0.042;
+    this.shakeMag = Math.max(this.shakeMag, 9);
+
+    audio.sfxPhaseFlip(this.freq);
+    audio.setFrequency(this.freq);
+
+    this.spawnCallout(
+      this.freq === 'hyperspace' ? 'PHASE FLIP!! HYPER' : 'PHASE FLIP!! LUCID',
+      this.player.x,
+      this.player.y - 46,
+      this.freq === 'hyperspace' ? '#ff168a' : '#c6ff00',
+      this.freq === 'hyperspace' ? '#ffd500' : '#0b0b10',
+      this.freq === 'hyperspace' ? '#0b0b10' : '#ffffff',
+      1.08
+    );
+
+    // 1. Check REALITY DROPS for any non-boss enemy standing on a bridge that just vanished!
+    let dropCount = 0;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.kind === 'boss') continue;
+      if (!isPointSupported(this.stage, e.x, e.y, this.freq, 6)) {
+        dropCount++;
+        this.executeRealityDrop(e);
+        this.enemies.splice(i, 1);
+      }
+    }
+
+    // 2. Boon: Phase Detonation — Detonate all Lucid Tags on Flip!
+    if (this.mods.flipDetonateDamage > 0) {
+      let detonatedAny = false;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (e.tags > 0) {
+          detonatedAny = true;
+          const dmg = e.tags * this.mods.flipDetonateDamage * this.getDamageScale();
+          e.tags = 0;
+          this.particles.push({
+            x: e.x,
+            y: e.y,
+            vx: 0,
+            vy: 0,
+            r: 58,
+            color: '#c6ff00',
+            life: 0.3,
+            maxLife: 0.3,
+            shape: 'ring',
+          });
+          this.damageEnemy(e, dmg, true);
+        }
+      }
+      if (detonatedAny) {
+        this.spawnCallout(
+          'TAG DETONATE!!',
+          this.player.x + 14,
+          this.player.y - 80,
+          '#c6ff00',
+          '#0b0b10',
+          '#ffffff',
+          0.98
+        );
+      }
+    }
+
+    // 3. Boon: Lucid Anchor — Shove enemies when flipping to Lucid!
+    if (this.freq === 'lucid' && this.mods.flipLucidShove > 0) {
+      this.particles.push({
+        x: this.player.x,
+        y: this.player.y,
+        vx: 0,
+        vy: 0,
+        r: 165,
+        color: '#00e5ff',
+        life: 0.32,
+        maxLife: 0.32,
+        shape: 'ring',
+      });
+      for (const e of this.enemies) {
+        const dx = e.x - this.player.x;
+        const dy = e.y - this.player.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (dist < 220) {
+          const force = this.mods.flipLucidShove * (e.kind === 'boss' ? 0.2 : 1);
+          e.vx += (dx / dist) * force;
+          e.vy += (dy / dist) * force;
+        }
+      }
+    }
+
+    // 4. Boon: Hyper Nova — Launch homing geometric shards when flipping into Hyperspace!
+    if (this.freq === 'hyperspace' && this.mods.flipHyperShards > 0) {
+      const n = this.mods.flipHyperShards;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + this.time;
+        this.bullets.push({
+          x: this.player.x + Math.cos(a) * 18,
+          y: this.player.y + Math.sin(a) * 18,
+          vx: Math.cos(a) * 340,
+          vy: Math.sin(a) * 340,
+          r: 8,
+          fromPlayer: true,
+          freq: 'hyperspace',
+          isHoming: true,
+          isPrismRay: true,
+          dmg: 16 * this.getDamageScale(),
+          life: 1.6,
+          hitIds: new Set(),
+          hitMirrors: new Set(),
+          trail: [],
+        });
+      }
+    }
+
+    if (dropCount > 0) {
+      audio.sfxRealityDrop();
+      this.shakeMag = Math.max(this.shakeMag, 14);
+    }
+    this.emitHud();
+  }
+
+  private executeRealityDrop(e: InternalEnemy): void {
+    this.falling.push({
+      x: e.x,
+      y: e.y,
+      kind: e.kind,
+      freq: e.freq,
+      t: 0,
+      rot: Math.random() * 2,
+    });
+    this.realityDropsChamber++;
+    this.realityDropsTotal++;
+    this.bumpSync(0.6);
+    const traceGain = Math.round(6 * this.mods.traceDropMult);
+    this.tracesEarnedChamber += traceGain;
+
+    this.spawnCallout(
+      'REALITY DROP!!',
+      e.x,
+      e.y - 24,
+      '#ff168a',
+      '#ffd500',
+      '#0b0b10',
+      1.18
+    );
+    this.spawnParticles(e.x, e.y, '#ffd500', 16, 'spark');
+
+    // Boon: Gravity Scalpel — Drop kills trigger area blast & heal!
+    if (this.mods.dropBlastDamage > 0) {
+      this.particles.push({
+        x: e.x,
+        y: e.y,
+        vx: 0,
+        vy: 0,
+        r: 120,
+        color: '#ff168a',
+        life: 0.34,
+        maxLife: 0.34,
+        shape: 'ring',
+      });
+      for (const other of this.enemies) {
+        if (other.id === e.id) continue;
+        if (Math.hypot(other.x - e.x, other.y - e.y) < 150) {
+          this.damageEnemy(other, this.mods.dropBlastDamage * this.getDamageScale(), false);
+        }
+      }
+      if (this.mods.dropHeal > 0) {
+        this.healPlayer(this.mods.dropHeal);
+      }
+    }
+  }
+
+  private getDamageScale(): number {
+    return 1 + (this.syncMult - 1) * this.mods.syncDamageScale;
+  }
+
+  private bumpSync(amount: number): void {
+    this.syncMult = Math.min(5.0, +(this.syncMult + amount).toFixed(2));
+    this.syncDecayTimer = 4.2;
+  }
+
+  private isPlayerInActiveZone(): boolean {
+    if (!this.stage || !this.player) return false;
+    return this.stage.zones.some(
+      (z) =>
+        z.freq === this.freq &&
+        Math.hypot(this.player.x - z.x, this.player.y - z.y) <= z.r
+    );
+  }
+
+  private spawnWave(waveIdx: number): void {
+    if (this.isBossChamber) {
+      // Spawn Chapter I Boss: THE DEFAULT MODE on central dais
+      this.enemies.push({
+        id: this.nextEnemyId++,
+        kind: 'boss',
+        x: this.stage.worldW * 0.5,
+        y: this.stage.worldH * 0.45,
+        vx: 0,
+        vy: 0,
+        r: 44,
+        hp: 580,
+        maxHp: 580,
+        freq: 'lucid',
+        tags: 0,
+        hitFlash: 0,
+        telegraph: 0,
+        telegraphAngle: Math.PI,
+        phase: 0,
+        aiTimer: 1.4,
+        dashVx: 0,
+        dashVy: 0,
+        dashTime: 0,
+        bossStage: 1,
+      });
+      // Spawn 2 initial escort enemies flanking the central boss dais
+      this.spawnEnemyAt('hound', this.stage.worldW * 0.38, this.stage.worldH * 0.45, 'lucid');
+      this.spawnEnemyAt('weaver', this.stage.worldW * 0.62, this.stage.worldH * 0.45, 'hyperspace');
       return;
     }
 
-    const spots = [
-      { x: 150, y: 115 }, { x: 490, y: 115 }, { x: 320, y: 105 },
-      { x: 140, y: 235 }, { x: 500, y: 235 }
-    ];
-    const roster: EnemyKind[] = chamberId === 0
-      ? (this.waveIdx === 0 ? ['loop', 'spike', 'loop'] : ['spike', 'weaver', 'loop', 'spike'])
-      : (this.waveIdx === 0 ? ['weaver', 'sentinel', 'spike'] : ['sentinel', 'weaver', 'loop', 'spike']);
+    const baseCount = 6 + this.chamberIndex + waveIdx;
+    const pool: EnemyKind[] =
+      this.chamberIndex === 0
+        ? ['hound', 'weaver', 'hound', 'acolyte']
+        : ['hound', 'weaver', 'acolyte', 'jester'];
 
-    roster.forEach((kind, i) => {
-      const sp = spots[i % spots.length];
-      const hp = kind === 'sentinel' ? 92 : (kind === 'weaver' ? 56 : (kind === 'spike' ? 46 : 52));
-      this.enemies.push({
-        id: this.nextEnemyId++, kind,
-        x: sp.x + (Math.random() - 0.5) * 20, y: sp.y + (Math.random() - 0.5) * 16,
-        vx: 0, vy: 0, hp, maxHp: hp,
-        radius: kind === 'sentinel' ? 14 : 11,
-        stateT: Math.random() * 4, cd: 0.9 + Math.random() * 0.9, telegraph: 0,
-        aimAngle: Math.PI / 2, hitFlash: 0, spores: 0, phase: 1
-      });
-      this.spawnBurst(sp.x, sp.y, '#60e0ff', 10);
+    for (let i = 0; i < baseCount; i++) {
+      const sp = this.stage.enemySpawns[i % this.stage.enemySpawns.length];
+      const jitterX = ((i * 37) % 44) - 22;
+      const jitterY = ((i * 53) % 44) - 22;
+      const kind = pool[(i + waveIdx) % pool.length];
+      const freq: Frequency =
+        sp.preferredFreq ?? (kind === 'jester' ? 'hyperspace' : i % 2 === 0 ? 'lucid' : 'hyperspace');
+      this.spawnEnemyAt(kind, sp.x + jitterX, sp.y + jitterY, freq);
+    }
+  }
+
+  private spawnEnemyAt(kind: EnemyKind, x: number, y: number, freq: Frequency): void {
+    const stats: Record<Exclude<EnemyKind, 'boss'>, { r: number; hp: number }> = {
+      hound: { r: 17, hp: 54 },
+      weaver: { r: 19, hp: 64 },
+      acolyte: { r: 18, hp: 74 },
+      jester: { r: 21, hp: 86 },
+    };
+    const st = kind === 'boss' ? { r: 44, hp: 580 } : stats[kind];
+    const solidPt = isPointSupported(this.stage, x, y, 'lucid', 0)
+      ? { x, y }
+      : findNearestSolidPoint(this.stage, x, y);
+
+    this.enemies.push({
+      id: this.nextEnemyId++,
+      kind,
+      x: solidPt.x,
+      y: solidPt.y,
+      vx: 0,
+      vy: 0,
+      r: st.r,
+      hp: st.hp,
+      maxHp: st.hp,
+      freq,
+      tags: 0,
+      hitFlash: 0,
+      telegraph: 0,
+      telegraphAngle: 0,
+      phase: Math.random() * Math.PI * 2,
+      aiTimer: 0.7 + Math.random() * 1.1,
+      dashVx: 0,
+      dashVy: 0,
+      dashTime: 0,
     });
   }
 
-  public update(rawDt: number, input: InputState, chamberId: number) {
-    const dtClamped = Math.min(0.04, rawDt);
-    this.time += dtClamped;
-
-    // Hit-stop freeze frames (Katana ZERO crisp impact!)
+  private update(rawDt: number): void {
     if (this.hitStop > 0) {
-      this.hitStop -= dtClamped;
+      this.hitStop -= rawDt;
+      this.updateShake(rawDt);
       return;
     }
 
-    // Third-Eye Chronos Slow-Mo
-    const wantSlow = input.slowMoHeld && this.player.focus > 4;
-    if (wantSlow) {
-      this.player.focus = Math.max(0, this.player.focus - 36 * dtClamped);
-    } else {
-      this.player.focus = Math.min(100, this.player.focus + 16 * dtClamped);
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
     }
-    const timeScale = wantSlow ? 0.25 : 1.0;
-    const dt = dtClamped * timeScale;
-    const playerDt = dtClamped * (wantSlow ? 0.45 : 1.0); // player stays slightly snappier in Chronos!
+    const slowScale = this.slowMoTimer > 0 ? 0.34 : 1.0;
+    audio.setSlowMo(this.slowMoTimer > 0 ? 0.75 : 0);
 
-    SFX.setAtmosphere(this.enemies.length > 0 ? (this.player.breakthroughTimer > 0 ? 1.0 : 0.6) : 0.15, wantSlow ? 1 : 0);
+    const dt = rawDt * slowScale;
+    this.time += dt;
 
-    // Breakthrough Surge activation
-    if (input.breakthroughQueued && this.player.resonance >= 100 && this.player.breakthroughTimer <= 0) {
-      this.triggerBreakthrough();
+    // Flip transition wipe animation (runs in real time for crisp snap!)
+    if (this.flipAnim > 0) {
+      this.flipAnim += rawDt * 4.2;
+      if (this.flipAnim >= 1) this.flipAnim = 0;
     }
-    if (this.player.breakthroughTimer > 0) {
-      this.player.breakthroughTimer = Math.max(0, this.player.breakthroughTimer - dtClamped);
-      this.player.resonance = (this.player.breakthroughTimer / 8.0) * 100;
+    if (this.flipCooldown > 0) this.flipCooldown = Math.max(0, this.flipCooldown - rawDt);
+
+    // Sync multiplier decay
+    if (this.syncDecayTimer > 0) {
+      this.syncDecayTimer -= rawDt;
+    } else if (this.syncMult > 1.0) {
+      this.syncMult = Math.max(1.0, this.syncMult - rawDt * 0.45);
+    }
+    if (this.isPlayerInActiveZone()) {
+      this.syncMult = Math.min(5.0, this.syncMult + dt * 0.16);
+      this.syncDecayTimer = Math.max(this.syncDecayTimer, 1.0);
     }
 
-    this.updatePlayer(playerDt, input);
-    this.updateEchoes(dt);
-    this.updateOrbitBlades(dt);
-    this.updateClones(dt);
+    this.updatePlayer(dt);
     this.updateEnemies(dt);
-    this.updateProjectiles(dt);
-    this.updateEffects(dtClamped);
+    this.updateBullets(dt);
+    this.updateMirrorsAndBeams(dt);
+    this.updateFallingUnits(dt);
+    this.updateParticles(dt);
+    this.updateCallouts(rawDt);
+    this.updateShake(rawDt);
 
-    // Smooth camera follow + slight aim look-ahead
-    const lookX = Math.cos(this.player.aimAngle) * 26;
-    const lookY = Math.sin(this.player.aimAngle) * 16;
-    const targetCamX = Math.max(0, Math.min(this.worldW - 480, this.player.x + lookX - 240));
-    const targetCamY = Math.max(0, Math.min(this.worldH - 270, this.player.y + lookY - 135));
-    this.camX += (targetCamX - this.camX) * Math.min(1, dtClamped * 9);
-    this.camY += (targetCamY - this.camY) * Math.min(1, dtClamped * 9);
+    // Hold-to-attack convenience
+    if (this.mouseDownL) this.triggerSlash();
+    if (this.mouseDownR) this.triggerCast();
 
-    if (this.shake > 0.1) this.shake *= 0.85; else this.shake = 0;
-    if (this.chromaKick > 0.01) this.chromaKick *= 0.88; else this.chromaKick = 0;
-
-    // Wave & Chamber completion checks
-    if (!this.chamberCleared && this.enemies.length === 0) {
-      this.waveIdx++;
-      if (this.waveIdx < this.totalWaves) {
-        this.spawnWave(chamberId);
-        this.addFloat(this.player.x, this.player.y - 20, `WAVE ${this.waveIdx + 1}/${this.totalWaves}`, '#60e0ff');
-      } else {
-        this.chamberCleared = true;
-        this.portalOpen = true;
-        const reward = this.isBossChamber ? 120 : 45;
-        this.aetherCollected += reward;
-        SFX.breakthrough();
-        this.addFloat(this.portalX, this.portalY + 20, 'PORTAL OPEN — WALK NORTH', '#5effb0');
-        this.cb.onChamberCleared(reward);
+    // Clean up dead enemies & check wave / chamber clear
+    this.enemies = this.enemies.filter((e) => e.hp > 0);
+    if (!this.chamberClearedFlag && this.enemies.length === 0) {
+      if (this.waveIndex + 1 < this.waveCount) {
+        this.waveDelayTimer -= rawDt;
+        if (this.waveDelayTimer <= 0) {
+          this.waveIndex++;
+          this.waveDelayTimer = 0.75;
+          if (this.mods.waveClearHeal > 0) {
+            this.healPlayer(this.mods.waveClearHeal);
+          }
+          this.spawnWave(this.waveIndex);
+          this.spawnCallout(
+            `WAVE ${this.waveIndex + 1} / ${this.waveCount}`,
+            this.stage.worldW * 0.5,
+            115,
+            '#00e5ff',
+            '#0b0b10',
+            '#ffffff',
+            1.0
+          );
+        }
+      } else if (this.falling.length === 0) {
+        this.chamberClearedFlag = true;
+        const clearBonus = this.isBossChamber ? 45 : 14;
+        this.tracesEarnedChamber += Math.round(clearBonus * this.mods.traceDropMult);
+        audio.setIntensity(0.25);
+        this.callbacks.onChamberCleared({
+          tracesEarned: this.tracesEarnedChamber,
+          realityDrops: this.realityDropsChamber,
+        });
       }
     }
 
-    // Walking into open North Portal advances to Map / next Chamber!
-    if (this.portalOpen && Math.hypot(this.player.x - this.portalX, this.player.y - (this.portalY + 12)) < 26) {
-      this.portalOpen = false;
-      this.cb.onEnterPortal();
+    audio.setIntensity(Math.min(1, 0.35 + this.enemies.length * 0.1));
+
+    this.hudEmitAccum += rawDt;
+    if (this.hudEmitAccum >= 0.06) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
     }
   }
 
-  private triggerBreakthrough() {
-    this.player.breakthroughTimer = 8.0;
-    this.chromaKick = 1.0;
-    this.shake = 9;
-    this.hitStop = 0.07;
-    SFX.breakthrough();
-    this.addFloat(this.player.x, this.player.y - 24, 'BREAKTHROUGH SURGE!', '#ff90f0');
-    this.spawnBurst(this.player.x, this.player.y, '#ff90f0', 28);
-    // Radial knockback & clear nearby enemy bullets!
-    for (const p of this.projectiles) {
-      if (!p.fromPlayer && Math.hypot(p.x - this.player.x, p.y - this.player.y) < 120) {
-        p.fromPlayer = true; p.deflected = true;
-        const a = Math.atan2(p.y - this.player.y, p.x - this.player.x);
-        p.vx = Math.cos(a) * 260; p.vy = Math.sin(a) * 260;
-        p.spriteIdx = 1; p.dmg = 34; p.color = '#ffe184';
-      }
+  private getMoveInput(): { x: number; y: number } {
+    let x = this.touchMove.x;
+    let y = this.touchMove.y;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) y -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) y += 1;
+    const mag = Math.hypot(x, y);
+    if (mag > 1) {
+      x /= mag;
+      y /= mag;
     }
+    return this.renderer.screenDirToWorldDir(x, y);
   }
 
-  private updatePlayer(dt: number, input: InputState) {
+  private updatePlayer(dt: number): void {
     const p = this.player;
-    p.animT += dt;
-    if (p.dashCd > 0) p.dashCd -= dt;
-    if (p.slashCd > 0) p.slashCd -= dt;
-    if (p.slashTimer > 0) p.slashTimer -= dt;
-    if (p.castCd > 0) p.castCd -= dt;
-    if (p.invuln > 0) p.invuln -= dt;
-    if (p.comboReset > 0) {
-      p.comboReset -= dt;
-      if (p.comboReset <= 0) p.comboStep = 0;
+    if (this.slashCooldown > 0) this.slashCooldown -= dt;
+    if (this.castCooldown > 0) this.castCooldown -= dt;
+    if (this.dashCooldown > 0) this.dashCooldown -= dt;
+    if (p.invulnTimer > 0) p.invulnTimer -= dt;
+    if (p.hitFlash > 0) p.hitFlash -= dt;
+
+    // Falling into abyss recovery
+    if (p.fallingTimer > 0) {
+      p.fallingTimer += dt;
+      if (p.fallingTimer >= 0.55) {
+        p.fallingTimer = 0;
+        const safe = findNearestSolidPoint(this.stage, p.x, p.y);
+        p.x = safe.x;
+        p.y = safe.y;
+        p.vx = 0;
+        p.vy = 0;
+        this.damagePlayer(12, 'VOID FALL');
+      }
+      return;
     }
 
-    // Manual aim angle update
-    if (input.usingTouchAim) {
-      if (Math.hypot(input.aimX, input.aimY) > 0.15) {
-        p.aimAngle = Math.atan2(input.aimY, input.aimX);
+    // Aim resolution (mouse world cursor OR nearest-enemy assist on touch)
+    if (this.touchAimActive) {
+      let best: InternalEnemy | null = null;
+      let bestD = 9999;
+      for (const e of this.enemies) {
+        const d = Math.hypot(e.x - p.x, e.y - p.y);
+        if (d < bestD) {
+          bestD = d;
+          best = e;
+        }
+      }
+      if (best) {
+        this.aimWorld.x = best.x;
+        this.aimWorld.y = best.y;
+        p.aimAngle = Math.atan2(best.y - p.y, best.x - p.x);
+      } else if (Math.hypot(this.touchMove.x, this.touchMove.y) > 0.15) {
+        p.aimAngle = Math.atan2(this.touchMove.y, this.touchMove.x);
+        this.aimWorld.x = p.x + Math.cos(p.aimAngle) * 140;
+        this.aimWorld.y = p.y + Math.sin(p.aimAngle) * 140;
       }
     } else {
-      const worldMouseX = input.aimX + this.camX;
-      const worldMouseY = input.aimY + this.camY;
-      p.aimAngle = Math.atan2(worldMouseY - p.y, worldMouseX - p.x);
-    }
-    p.facing = Math.cos(p.aimAngle) >= 0 ? 1 : -1;
-
-    // Phase Dash
-    if (input.dashQueued && p.dashCd <= 0) {
-      const mLen = Math.hypot(input.moveX, input.moveY);
-      p.dashDx = mLen > 0.1 ? input.moveX / mLen : Math.cos(p.aimAngle);
-      p.dashDy = mLen > 0.1 ? input.moveY / mLen : Math.sin(p.aimAngle);
-      p.dashTimer = 0.15;
-      p.dashCd = 0.44;
-      p.invuln = Math.max(p.invuln, 0.22);
-      SFX.dash();
-      this.chromaKick = Math.max(this.chromaKick, 0.35);
-      this.fireDashHexEffects();
+      const wpt = this.renderer.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
+      this.aimWorld = wpt;
+      p.aimAngle = Math.atan2(wpt.y - p.y, wpt.x - p.x);
     }
 
+    // Movement vs Dash
     if (p.dashTimer > 0) {
       p.dashTimer -= dt;
-      p.vx = p.dashDx * 410;
-      p.vy = p.dashDy * 410;
-      this.afterimages.push({ x: p.x, y: p.y, sx: 0, sy: 32, flip: p.facing < 0, life: 0.22, maxLife: 0.22, tint: '#44e0ff' });
-    } else {
-      const speed = p.breakthroughTimer > 0 ? 168 : 144;
-      const mLen = Math.hypot(input.moveX, input.moveY);
-      const nx = mLen > 1 ? input.moveX / mLen : input.moveX;
-      const ny = mLen > 1 ? input.moveY / mLen : input.moveY;
-      p.vx = nx * speed;
-      p.vy = ny * speed;
-    }
-
-    // Apply movement + pillar & arena wall collision
-    p.x = Math.max(this.padX + 10, Math.min(this.worldW - this.padX - 10, p.x + p.vx * dt));
-    p.y = Math.max(this.padY + 12, Math.min(this.worldH - this.padY - 10, p.y + p.vy * dt));
-    for (const pil of this.pillars) {
-      const dx = p.x - pil.x, dy = p.y - pil.y, d = Math.hypot(dx, dy);
-      const minD = pil.r + 9;
-      if (d < minD && d > 0.01) {
-        p.x = pil.x + (dx / d) * minD;
-        p.y = pil.y + (dy / d) * minD;
-      }
-    }
-
-    // Manual-Aim 3-Hit Prism Blade Melee Slash!
-    if (input.slashQueued && p.slashCd <= 0) {
-      this.performMeleeSlash(false);
-    }
-
-    // Manual-Aim Fractal Cast!
-    if (input.castQueued && p.castCd <= 0) {
-      this.performCast(p.x, p.y, p.aimAngle, false);
-    }
-  }
-
-  private getEffectiveMult(chain: CompiledPortChain): number {
-    let m = chain.dmgMult;
-    if (this.player.breakthroughTimer > 0 && chain.breakthroughX2) m *= 2.0;
-    if (chain.egoCrit && this.player.hp < this.player.maxHp * 0.5) m *= 2.1;
-    return m;
-  }
-
-  private performMeleeSlash(isEcho: boolean, fixedAngle?: number, fixedX?: number, fixedY?: number) {
-    const p = this.player;
-    const chain = this.chains.melee;
-    const step = isEcho ? 0 : p.comboStep;
-    const ang = fixedAngle ?? p.aimAngle;
-    const ox = fixedX ?? p.x;
-    const oy = fixedY ?? p.y;
-
-    if (!isEcho) {
-      p.slashCd = step === 2 ? 0.34 : 0.21;
-      p.slashTimer = 0.18;
-      p.comboStep = (p.comboStep + 1) % 3;
-      p.comboReset = 0.72;
-      // Snappy Hades micro-lunge toward aim!
-      p.x = Math.max(this.padX + 10, Math.min(this.worldW - this.padX - 10, p.x + Math.cos(ang) * (step === 2 ? 18 : 9)));
-      p.y = Math.max(this.padY + 12, Math.min(this.worldH - this.padY - 10, p.y + Math.sin(ang) * (step === 2 ? 18 : 9)));
-      SFX.slash(step);
-    }
-
-    const radius = step === 2 ? 48 : 38;
-    const spread = step === 2 ? 1.5 : 1.35;
-    const col = isEcho ? '#a48aff' : ['#58e8ff', '#ff74e6', '#ffe48a'][step];
-    this.slashes.push({ x: ox, y: oy, angle: ang, radius, spread, life: 0.16, maxLife: 0.16, color: col, isEcho });
-
-    const mult = this.getEffectiveMult(chain) * (isEcho ? 0.65 : 1.0);
-    const baseDmg = (step === 2 ? 32 : 20) * mult;
-
-    // 1. Hit enemies inside slash arc
-    let hitAny = false;
-    for (const e of this.enemies) {
-      const dx = e.x - ox, dy = e.y - oy;
-      const dist = Math.hypot(dx, dy);
-      if (dist <= radius + e.radius) {
-        const diff = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - ang), Math.cos(Math.atan2(dy, dx) - ang)));
-        if (diff <= spread * 0.65 || dist < 18) {
-          hitAny = true;
-          this.damageEnemy(e, baseDmg, ang, chain, step === 2);
-        }
-      }
-    }
-    if (hitAny && !isEcho) {
-      this.hitStop = Math.max(this.hitStop, step === 2 ? 0.048 : 0.025);
-      this.shake = Math.max(this.shake, step === 2 ? 5.5 : 2.8);
-    }
-
-    // 2. KATANA ZERO BULLET DEFLECT + PRISM CAST SPLIT!
-    for (const b of this.projectiles) {
-      const dx = b.x - ox, dy = b.y - oy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > radius + b.radius + 6) continue;
-      const diff = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - ang), Math.cos(Math.atan2(dy, dx) - ang)));
-      if (diff > spread * 0.72) continue;
-
-      if (!b.fromPlayer) {
-        // DEFLECT!
-        b.fromPlayer = true;
-        b.deflected = true;
-        const spd = 290;
-        b.vx = Math.cos(ang) * spd;
-        b.vy = Math.sin(ang) * spd;
-        b.dmg = 38 * mult * (chain.deflectAmp ? 2.0 : 1.0);
-        b.spriteIdx = 1;
-        b.color = '#ffe184';
-        b.life = 1.6;
-        b.pierce = 1 + chain.pierce;
-        b.hitIds.clear();
-        this.gainResonance(14 + chain.resonanceGain);
-        this.hitStop = 0.058;
-        this.shake = 6.5;
-        this.chromaKick = 0.85;
-        SFX.deflect();
-        this.addFloat(b.x, b.y - 8, 'DEFLECT!', '#ffe184');
-        this.spawnBurst(b.x, b.y, '#ffe184', 16);
-        this.spawnShockwave(b.x, b.y, 44, '#ffe184');
-      } else if (!b.isWave && !b.deflected && !isEcho) {
-        // PRISM BLADE + CAST SYNERGY: Slashing your own Fractal Bolt splits it into a 3-way razor fan!
-        b.life = 0;
-        SFX.deflect();
-        this.addFloat(b.x, b.y - 8, 'PRISM FAN!', '#58e8ff');
-        this.spawnShockwave(b.x, b.y, 34, '#58e8ff');
-        for (const off of [-0.22, 0, 0.22]) {
-          this.spawnPlayerBolt(b.x, b.y, ang + off, b.dmg * 0.85, 290, 1 + chain.pierce, '#ffe48a', 1, chain, true);
-        }
-      }
-    }
-
-    // 3. Universal Adaptive Melee Hexes: Kinetic Crescent / Prism Shards / Dissociative 3rd-Hit Phantom!
-    if (chain.bladeWave || p.breakthroughTimer > 0) {
-      const waves = 1 + (chain.splitCount > 0 ? 1 : 0);
-      for (let i = 0; i < waves; i++) {
-        const off = waves > 1 ? (i === 0 ? -0.16 : 0.16) : 0;
-        this.spawnPlayerBolt(ox + Math.cos(ang) * 14, oy + Math.sin(ang) * 14, ang + off, 18 * mult, 255, 2 + chain.pierce, col, 0, chain, true);
-      }
-    } else if (chain.splitCount > 0) {
-      // Prism Splitter on SLASH bursts outward prism shards even without Kinetic Crescent!
-      for (let i = 0; i < chain.splitCount; i++) {
-        const off = (i - (chain.splitCount - 1) / 2) * 0.34;
-        this.spawnPlayerBolt(ox + Math.cos(ang + off) * 14, oy + Math.sin(ang + off) * 14, ang + off, 14 * mult, 240, chain.pierce, '#58e8ff', 0, chain, false);
-      }
-    }
-    if (chain.dashClone && step === 2 && !isEcho) {
-      // Dissociative Echo on SLASH leaves an exploding phantom on 3rd combo hit!
-      this.clones.push({ x: ox + Math.cos(ang) * 18, y: oy + Math.sin(ang) * 18, timer: 0.48, dmg: 28 * mult });
-    }
-    if (step === 2 && !isEcho) this.spawnShockwave(ox + Math.cos(ang) * 16, oy + Math.sin(ang) * 16, 46, '#ffe48a');
-
-    // 4. Ophanim Orbit Blades wired to MELEE
-    if (chain.orbitBlades > 0 && !isEcho && this.orbitBlades.length < 6) {
-      for (let i = 0; i < chain.orbitBlades; i++) {
-        this.orbitBlades.push({ angle: ang + (i * Math.PI), life: 4.5, dmg: 16 * mult });
-      }
-    }
-
-    // 5. Time Echo replay
-    if (chain.echoDelay && !isEcho) {
-      this.echoes.push({ timer: 0.42, fn: () => this.performMeleeSlash(true, ang, ox, oy) });
-    }
-  }
-
-  private performCast(ox: number, oy: number, ang: number, isEcho: boolean) {
-    const chain = this.chains.cast;
-    if (!isEcho) {
-      this.player.castCd = 0.42;
-      SFX.cast();
-    }
-    const mult = this.getEffectiveMult(chain) * (isEcho ? 0.65 : 1.0);
-    const totalBolts = (1 + chain.splitCount) * (this.player.breakthroughTimer > 0 && chain.breakthroughX2 ? 2 : 1);
-    const spreadStep = 0.16;
-    const startOff = -((totalBolts - 1) * spreadStep) / 2;
-    const extraPierce = (chain.bladeWave ? 1 : 0) + (chain.deflectAmp ? 1 : 0);
-    const speed = chain.deflectAmp ? 295 : 245;
-
-    for (let i = 0; i < totalBolts; i++) {
-      const a = ang + startOff + i * spreadStep;
-      this.spawnPlayerBolt(ox + Math.cos(a) * 10, oy + Math.sin(a) * 10, a, 20 * mult, speed, chain.pierce + extraPierce, isEcho ? '#a48aff' : '#58e8ff', chain.bladeWave ? 1 : 0, chain, !!chain.bladeWave);
-    }
-
-    if (chain.orbitBlades > 0 && !isEcho && this.orbitBlades.length < 6) {
-      for (let i = 0; i < chain.orbitBlades; i++) {
-        this.orbitBlades.push({ angle: ang + i * Math.PI, life: 4.5, dmg: 15 * mult });
-      }
-    }
-
-    if (chain.echoDelay && !isEcho) {
-      this.echoes.push({ timer: 0.45, fn: () => this.performCast(ox, oy, ang, true) });
-    }
-  }
-
-  private fireDashHexEffects() {
-    const p = this.player;
-    const chain = this.chains.dash;
-    const mult = this.getEffectiveMult(chain);
-    this.spawnShockwave(p.x, p.y, 28, '#e664d8');
-    if (chain.dashClone) {
-      this.clones.push({ x: p.x, y: p.y, timer: 0.52, dmg: 30 * mult });
-    }
-    if (chain.gravityPull) {
-      // Gravity Fold on DASH pulls nearby foes into your wake!
-      for (const e of this.enemies) {
-        if (Math.hypot(e.x - p.x, e.y - p.y) < 115) {
-          const a = Math.atan2(p.y - e.y, p.x - e.x);
-          e.vx += Math.cos(a) * 165; e.vy += Math.sin(a) * 165;
-        }
-      }
-    }
-    if (chain.orbitBlades > 0 && this.orbitBlades.length < 6) {
-      for (let i = 0; i < chain.orbitBlades; i++) {
-        this.orbitBlades.push({ angle: p.aimAngle + i * Math.PI, life: 4.5, dmg: 16 * mult });
-      }
-    }
-    if (chain.bladeWave || chain.splitCount > 0) {
-      const count = 2 + chain.splitCount;
-      for (let i = 0; i < count; i++) {
-        const a = p.aimAngle + Math.PI + (i - (count - 1) / 2) * 0.28;
-        this.spawnPlayerBolt(p.x, p.y, a, 16 * mult, 225, chain.pierce, '#d866c4', 0, chain, true);
-      }
-    }
-    if (chain.echoDelay) {
-      const sx = p.x, sy = p.y, sa = p.aimAngle;
-      this.echoes.push({
-        timer: 0.4,
-        fn: () => {
-          this.spawnShockwave(sx, sy, 34, '#a48aff');
-          for (const e of this.enemies) {
-            if (Math.hypot(e.x - sx, e.y - sy) < 48) this.damageEnemy(e, 18 * mult, sa, chain, false);
+      // Boon: Cortisol Dash trail damages enemies we pass near
+      if (this.mods.dashTrailDamage > 0) {
+        this.particles.push({
+          x: p.x + (Math.random() - 0.5) * 10,
+          y: p.y + (Math.random() - 0.5) * 10,
+          vx: 0,
+          vy: 0,
+          r: 10,
+          color: '#c6ff00',
+          life: 0.24,
+          maxLife: 0.24,
+          shape: 'dot',
+        });
+        for (const e of this.enemies) {
+          if (Math.hypot(e.x - p.x, e.y - p.y) < e.r + 34 && e.hitFlash <= 0) {
+            this.damageEnemy(e, this.mods.dashTrailDamage * this.getDamageScale(), false);
           }
         }
-      });
+      }
+    } else {
+      const inp = this.getMoveInput();
+      const targetVx = inp.x * 385;
+      const targetVy = inp.y * 385;
+      p.vx += (targetVx - p.vx) * Math.min(1, dt * 16);
+      p.vy += (targetVy - p.vy) * Math.min(1, dt * 16);
     }
-  }
 
-  private spawnPlayerBolt(
-    x: number, y: number, ang: number, dmg: number, speed: number,
-    pierce: number, color: string, spriteIdx: number, mods: CompiledPortChain, isWave: boolean
-  ) {
-    this.projectiles.push({
-      fromPlayer: true, isWave,
-      x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
-      dmg, radius: isWave ? 8 : 5, life: 1.5, pierce, color, spriteIdx,
-      hitIds: new Set(), mods
-    });
-  }
+    p.x = Math.max(40, Math.min(this.stage.worldW - 40, p.x + p.vx * dt));
+    p.y = Math.max(40, Math.min(this.stage.worldH - 40, p.y + p.vy * dt));
+    if (Math.hypot(p.vx, p.vy) > 20) p.runPhase += dt * 13;
 
-  private damageEnemy(e: EnemyEntity, rawDmg: number, knockAngle: number, mods?: CompiledPortChain, heavy = false) {
-    const crit = Math.random() < (mods ? mods.critChance : 0.08);
-    const dmg = Math.round(rawDmg * (crit ? 1.65 : 1.0));
-    e.hp -= dmg;
-    e.hitFlash = 0.14;
-    const kb = e.kind === 'boss_default' ? 18 : (heavy ? 115 : 62);
-    e.vx += Math.cos(knockAngle) * kb;
-    e.vy += Math.sin(knockAngle) * kb;
+    // Collide with intact cover pillars
+    for (const pil of this.stage.pillars) {
+      if (pil.hp <= 0) continue;
+      this.resolveCircleRect(p, 15, pil.x, pil.y, pil.w, pil.h);
+    }
 
-    SFX.hit(crit);
-    this.gainResonance(4 + (mods ? mods.resonanceGain * 0.4 : 0));
-    this.spawnBurst(e.x, e.y, crit ? '#ffe184' : '#58e8ff', crit ? 12 : 7);
-    this.addFloat(e.x, e.y - 12, crit ? `${dmg}!` : `${dmg}`, crit ? '#ffe184' : '#e8f6ff');
+    // Active Slash Hit Detection + Bullet Deflection!
+    if (p.slashTimer > 0) {
+      p.slashTimer -= dt;
+      const slashR = p.slashRadius;
+      // Hit enemies in arc
+      for (const e of this.enemies) {
+        if (this.slashHitSet.has(e.id)) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= slashR + e.r) {
+          const angDiff = Math.abs(this.wrapAngle(Math.atan2(dy, dx) - p.slashAngle));
+          if (angDiff <= 1.28) {
+            this.slashHitSet.add(e.id);
+            const onBridge = isOnPhaseBridge(this.stage, e.x, e.y, this.freq);
+            const isCrit =
+              this.mods.bridgeCritMult > 1 && (onBridge || e.tags > 0);
+            const baseDmg = 28 * this.mods.slashDamageMult * this.getDamageScale();
+            const dmg = isCrit ? baseDmg * this.mods.bridgeCritMult : baseDmg;
 
-    // Mod triggers: Mycelial Spores, Synaptic Arc Lightning, Gravity Fold!
-    if (mods?.sporeInfect) e.spores = Math.min(5, e.spores + 1);
-    if (mods?.gravityPull) {
-      for (const other of this.enemies) {
-        if (other !== e && Math.hypot(other.x - e.x, other.y - e.y) < 92) {
-          const a = Math.atan2(e.y - other.y, e.x - other.x);
-          other.vx += Math.cos(a) * 140; other.vy += Math.sin(a) * 140;
+            // Knockback (extra shove onto phase bridges!)
+            const kb = e.kind === 'boss' ? 45 : 220;
+            const dLen = dist || 1;
+            e.vx += (dx / dLen) * kb;
+            e.vy += (dy / dLen) * kb;
+
+            // Apply Lucid Tag if Boon unlocked
+            if (this.mods.slashAppliesTag > 0) {
+              e.tags = Math.min(3, e.tags + this.mods.slashAppliesTag);
+            }
+
+            this.damageEnemy(e, dmg, isCrit);
+            this.hitStop = 0.028;
+            this.shakeMag = Math.max(this.shakeMag, 5);
+          }
+        }
+      }
+
+      // Deflect active enemy bullets!
+      for (const b of this.bullets) {
+        if (b.fromPlayer || b.freq !== this.freq) continue;
+        const dx = b.x - p.x;
+        const dy = b.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= slashR + b.r + 8) {
+          const angDiff = Math.abs(this.wrapAngle(Math.atan2(dy, dx) - p.slashAngle));
+          if (angDiff <= 1.35) {
+            b.fromPlayer = true;
+            b.isPrismRay = true;
+            b.vx = Math.cos(p.slashAngle) * 720;
+            b.vy = Math.sin(p.slashAngle) * 720;
+            b.dmg = 42 * this.getDamageScale();
+            b.life = 1.4;
+            audio.sfxParry();
+            this.bumpSync(0.45);
+            this.hitStop = 0.04;
+            this.spawnCallout('DEFLECT!!', b.x, b.y - 18, '#c6ff00', '#0b0b10', '#ffffff', 0.96);
+            this.spawnParticles(b.x, b.y, '#c6ff00', 12, 'spark');
+          }
+        }
+      }
+
+      // Hit cover pillars with slash
+      for (const pil of this.stage.pillars) {
+        if (pil.hp <= 0) continue;
+        const cx = pil.x + pil.w * 0.5;
+        const cy = pil.y + pil.h * 0.5;
+        if (Math.hypot(cx - p.x, cy - p.y) < slashR + 28) {
+          pil.hp = Math.max(0, pil.hp - 12 * dt * 10);
         }
       }
     }
-    if (mods && mods.chainArc > 0) {
-      let jumped = 0;
-      for (const other of this.enemies) {
-        if (other !== e && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) < 96 && jumped < mods.chainArc) {
-          jumped++;
-          other.hp -= Math.round(dmg * 0.55);
-          other.hitFlash = 0.12;
-          this.spawnBurst(other.x, other.y, '#6ae0ff', 6);
-          this.slashes.push({
-            x: e.x, y: e.y, angle: Math.atan2(other.y - e.y, other.x - e.x),
-            radius: Math.hypot(other.x - e.x, other.y - e.y), spread: 0.08,
-            life: 0.12, maxLife: 0.12, color: '#6ae0ff', isEcho: true
-          });
+
+    // Platform support check (dashing lets you leap across abyss gaps!)
+    if (p.dashTimer <= 0) {
+      const supported = isPointSupported(this.stage, p.x, p.y, this.freq, 13);
+      if (supported) {
+        p.coyoteTimer = 0;
+      } else {
+        p.coyoteTimer += dt;
+        if (p.coyoteTimer >= this.mods.coyoteGrace) {
+          p.fallingTimer = 0.01;
+          audio.sfxHurt();
+          this.spawnCallout('VOID SLIP!', p.x, p.y - 24, '#ff168a', '#ffffff', '#0b0b10', 0.9);
         }
       }
     }
-
-    if (e.hp <= 0) this.onEnemyKilled(e, mods);
   }
 
-  private onEnemyKilled(e: EnemyEntity, mods?: CompiledPortChain) {
-    this.spawnBurst(e.x, e.y, e.kind === 'boss_default' ? '#ffe184' : '#ff74e6', e.kind === 'boss_default' ? 40 : 18);
-    this.shake = Math.max(this.shake, e.kind === 'boss_default' ? 12 : 4);
-    this.gainResonance(10);
-    // Mycelial spore death detonation!
-    if (e.spores > 0) {
-      this.spawnBurst(e.x, e.y, '#4cd99b', 18);
-      for (const other of this.enemies) {
-        if (other !== e && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) < 76) {
-          other.hp -= 16 * e.spores;
-          other.hitFlash = 0.14;
-          this.addFloat(other.x, other.y - 10, `SPORE ${16 * e.spores}`, '#4cd99b');
-        }
-      }
-    }
-    // Lucid Stabilizer heal
-    if (mods?.vampShield && this.player.breakthroughTimer <= 0) {
-      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 4);
-    }
-  }
-
-  private gainResonance(amt: number) {
-    if (this.player.breakthroughTimer > 0) return;
-    const prev = this.player.resonance;
-    this.player.resonance = Math.min(100, this.player.resonance + amt);
-    if (prev < 100 && this.player.resonance >= 100) {
-      this.addFloat(this.player.x, this.player.y - 22, 'BREAKTHROUGH READY [E]', '#ff90f0');
-    }
-  }
-
-  private updateEnemies(dt: number) {
+  private updateEnemies(dt: number): void {
     const p = this.player;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      if (e.hp <= 0) { this.enemies.splice(i, 1); continue; }
-      e.stateT += dt;
       if (e.hitFlash > 0) e.hitFlash -= dt;
-      e.cd -= dt;
 
-      const dx = p.x - e.x, dy = p.y - e.y;
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
       const dist = Math.hypot(dx, dy) || 1;
       const toPlayer = Math.atan2(dy, dx);
+      e.telegraphAngle = toPlayer;
 
-      if (e.kind === 'loop') {
-        // Orbiting Möbius chaser + periodic dash burst
-        const orbitAng = toPlayer + Math.sin(e.stateT * 2.2) * 0.85;
-        e.vx += Math.cos(orbitAng) * 210 * dt;
-        e.vy += Math.sin(orbitAng) * 210 * dt;
-        if (e.cd <= 0 && dist < 190) {
-          e.vx = Math.cos(toPlayer) * 240;
-          e.vy = Math.sin(toPlayer) * 240;
-          e.cd = 1.9;
-          this.spawnBurst(e.x, e.y, '#f0b84c', 6);
-        }
-      } else if (e.kind === 'spike') {
-        // Keeps medium distance, telegraphs crimson line, fires 3-burst deflectable needles!
-        const pref = dist < 110 ? -1 : (dist > 175 ? 1 : 0);
-        e.vx += Math.cos(toPlayer) * pref * 140 * dt;
-        e.vy += Math.sin(toPlayer) * pref * 140 * dt;
-        if (e.cd <= 0.45 && e.telegraph <= 0) {
-          e.telegraph = 0.45;
-          e.aimAngle = toPlayer;
-        }
-        if (e.telegraph > 0) e.telegraph -= dt;
-        if (e.cd <= 0) {
-          e.cd = 2.1;
-          for (const off of [-0.14, 0, 0.14]) {
-            const a = e.aimAngle + off;
-            this.projectiles.push({
-              fromPlayer: false, x: e.x, y: e.y,
-              vx: Math.cos(a) * 150, vy: Math.sin(a) * 150,
-              dmg: 12, radius: 5, life: 2.6, pierce: 0, color: '#ff4a6e', spriteIdx: 2, hitIds: new Set()
-            });
+      // Apply knockback damping
+      e.vx *= Math.pow(0.08, dt);
+      e.vy *= Math.pow(0.08, dt);
+
+      if (e.kind === 'boss') {
+        this.updateBossAI(e, dt, dist, toPlayer);
+      } else if (e.kind === 'hound') {
+        // Synapse Hound rushes straight toward player (easy & super fun to bait onto bridges!)
+        if (e.dashTime > 0) {
+          e.dashTime -= dt;
+          e.x += e.dashVx * dt;
+          e.y += e.dashVy * dt;
+        } else {
+          e.aiTimer -= dt;
+          if (dist < 220 && e.aiTimer <= 0.45) {
+            e.telegraph = Math.min(1, (0.45 - e.aiTimer) / 0.45);
+            if (e.aiTimer <= 0) {
+              e.telegraph = 0;
+              e.dashTime = 0.34;
+              e.dashVx = Math.cos(toPlayer) * 420;
+              e.dashVy = Math.sin(toPlayer) * 420;
+              e.aiTimer = 1.65;
+            }
+          } else {
+            e.telegraph = 0;
+            const spd = 112;
+            e.x += (dx / dist) * spd * dt;
+            e.y += (dy / dist) * spd * dt;
           }
         }
       } else if (e.kind === 'weaver') {
-        // Drifts & weaves spiral magenta orbs
-        const strafe = toPlayer + Math.PI / 2;
-        e.vx += Math.cos(strafe) * 95 * dt;
-        e.vy += Math.sin(strafe) * 95 * dt;
-        if (e.cd <= 0) {
-          e.cd = 1.75;
-          const base = e.stateT * 1.3;
-          for (let k = 0; k < 5; k++) {
-            const a = base + (k * Math.PI * 2) / 5;
-            this.projectiles.push({
-              fromPlayer: false, x: e.x, y: e.y,
-              vx: Math.cos(a) * 105, vy: Math.sin(a) * 105,
-              dmg: 11, radius: 5, life: 3.0, pierce: 0, color: '#e658d0', spriteIdx: 3, hitIds: new Set()
-            });
+        // Static Weaver orbits at medium distance & shoots frequency-coded spreads
+        const ideal = 240;
+        const pull = dist > ideal ? 1 : dist < 140 ? -0.8 : 0;
+        const strafe = Math.sin(this.time * 1.4 + e.phase) * 0.65;
+        e.x += (Math.cos(toPlayer) * pull - Math.sin(toPlayer) * strafe) * 76 * dt;
+        e.y += (Math.sin(toPlayer) * pull + Math.cos(toPlayer) * strafe) * 76 * dt;
+        e.aiTimer -= dt;
+        if (e.aiTimer <= 0.4) e.telegraph = (0.4 - e.aiTimer) / 0.4;
+        if (e.aiTimer <= 0) {
+          e.telegraph = 0;
+          e.aiTimer = 2.0 + Math.random() * 0.5;
+          for (let k = -1; k <= 1; k++) {
+            this.spawnEnemyBullet(e.x, e.y, toPlayer + k * 0.24, 240, e.freq, 12);
           }
         }
-      } else if (e.kind === 'sentinel') {
-        // Heavy temple guardian advancing + radial slam wave
-        e.vx += Math.cos(toPlayer) * 115 * dt;
-        e.vy += Math.sin(toPlayer) * 115 * dt;
-        if (e.cd <= 0) {
-          e.cd = 2.5;
-          for (let k = 0; k < 8; k++) {
-            const a = (k * Math.PI * 2) / 8 + e.stateT;
-            this.projectiles.push({
-              fromPlayer: false, x: e.x, y: e.y,
-              vx: Math.cos(a) * 96, vy: Math.sin(a) * 96,
-              dmg: 14, radius: 5, life: 2.4, pierce: 0, color: '#f0b84c', spriteIdx: 2, hitIds: new Set()
-            });
-          }
+      } else if (e.kind === 'acolyte') {
+        // Phase Acolyte advances carefully & fires dual-frequency pairs!
+        const spd = dist > 190 ? 78 : 24;
+        e.x += (dx / dist) * spd * dt;
+        e.y += (dy / dist) * spd * dt;
+        e.aiTimer -= dt;
+        if (e.aiTimer <= 0.45) e.telegraph = (0.45 - e.aiTimer) / 0.45;
+        if (e.aiTimer <= 0) {
+          e.telegraph = 0;
+          e.aiTimer = 2.2;
+          this.spawnEnemyBullet(e.x, e.y, toPlayer - 0.14, 265, 'lucid', 13);
+          this.spawnEnemyBullet(e.x, e.y, toPlayer + 0.14, 265, 'hyperspace', 13);
         }
-      } else if (e.kind === 'boss_default') {
-        // CHAPTER I BOSS: THE DEFAULT MODE (2 Phases!)
-        if (e.hp < e.maxHp * 0.5 && e.phase === 1) {
-          e.phase = 2;
-          this.shake = 10; this.chromaKick = 0.9;
-          this.addFloat(e.x, e.y - 26, 'PHASE II — EGO LOCKDOWN!', '#ff5274');
-          // Summon 2 Thought Loops
-          for (const sx of [160, 480]) {
-            this.enemies.push({
-              id: this.nextEnemyId++, kind: 'loop', x: sx, y: 120, vx: 0, vy: 0,
-              hp: 42, maxHp: 42, radius: 11, stateT: 0, cd: 1.2, telegraph: 0, aimAngle: 0, hitFlash: 0, spores: 0, phase: 1
-            });
-          }
-        }
-        // Glides smoothly across upper sanctum
-        const gx = 320 + Math.cos(e.stateT * 0.7) * 120;
-        const gy = 148 + Math.sin(e.stateT * 1.1) * 44;
-        e.vx += (gx - e.x) * 2.4 * dt;
-        e.vy += (gy - e.y) * 2.4 * dt;
-        if (e.cd <= 0) {
-          e.cd = e.phase === 2 ? 1.15 : 1.55;
-          const pattern = Math.floor(e.stateT) % 2;
-          if (pattern === 0) {
-            const count = e.phase === 2 ? 12 : 9;
-            for (let k = 0; k < count; k++) {
-              const a = e.stateT * 1.4 + (k * Math.PI * 2) / count;
-              this.projectiles.push({
-                fromPlayer: false, x: e.x, y: e.y,
-                vx: Math.cos(a) * 112, vy: Math.sin(a) * 112,
-                dmg: 13, radius: 5, life: 3.4, pierce: 0, color: '#e658d0', spriteIdx: 3, hitIds: new Set()
-              });
-            }
-          } else {
-            for (const off of [-0.26, -0.13, 0, 0.13, 0.26]) {
-              const a = toPlayer + off;
-              this.projectiles.push({
-                fromPlayer: false, x: e.x, y: e.y,
-                vx: Math.cos(a) * 165, vy: Math.sin(a) * 165,
-                dmg: 14, radius: 5, life: 2.8, pierce: 0, color: '#ff4a6e', spriteIdx: 2, hitIds: new Set()
-              });
-            }
+      } else if (e.kind === 'jester') {
+        // Machine-Shard Jester hovers & fires radial Hyperspace/Lucid alternating rings!
+        const strafe = Math.cos(this.time * 1.8 + e.phase);
+        e.x += (-Math.sin(toPlayer) * strafe) * 90 * dt + (dx / dist) * (dist > 250 ? 60 : 0) * dt;
+        e.y += (Math.cos(toPlayer) * strafe) * 90 * dt + (dy / dist) * (dist > 250 ? 60 : 0) * dt;
+        e.aiTimer -= dt;
+        if (e.aiTimer <= 0.5) e.telegraph = (0.5 - e.aiTimer) / 0.5;
+        if (e.aiTimer <= 0) {
+          e.telegraph = 0;
+          e.aiTimer = 2.4;
+          const n = 6;
+          for (let k = 0; k < n; k++) {
+            const a = toPlayer + (k / n) * Math.PI * 2;
+            this.spawnEnemyBullet(
+              e.x,
+              e.y,
+              a,
+              215,
+              k % 2 === 0 ? 'hyperspace' : 'lucid',
+              12
+            );
           }
         }
       }
 
-      // Apply drag + clamp to arena
-      e.vx *= Math.pow(0.06, dt);
-      e.vy *= Math.pow(0.06, dt);
-      e.x = Math.max(this.padX + e.radius, Math.min(this.worldW - this.padX - e.radius, e.x + e.vx * dt));
-      e.y = Math.max(this.padY + e.radius, Math.min(this.worldH - this.padY - e.radius, e.y + e.vy * dt));
+      // Apply knockback velocity
+      e.x = Math.max(48, Math.min(this.stage.worldW - 48, e.x + e.vx * dt));
+      e.y = Math.max(48, Math.min(this.stage.worldH - 48, e.y + e.vy * dt));
 
-      // Contact damage to player
-      if (dist < e.radius + 9 && p.invuln <= 0) {
-        this.damagePlayer(12, Math.atan2(p.y - e.y, p.x - e.x));
+      // Did knockback shove a non-boss enemy right off a ledge into the void?!
+      if (e.kind !== 'boss' && !isPointSupported(this.stage, e.x, e.y, this.freq, 8)) {
+        // If they were shoved hard (>65 velocity), drop them into the abyss!
+        if (Math.hypot(e.vx, e.vy) > 55) {
+          this.executeRealityDrop(e);
+          audio.sfxRealityDrop();
+          this.enemies.splice(i, 1);
+          continue;
+        } else {
+          // Otherwise gently steer back toward solid ground so they don't awkwardly self-suicide without player action
+          const safe = findNearestSolidPoint(this.stage, e.x, e.y);
+          e.x += (safe.x - e.x) * Math.min(1, dt * 8);
+          e.y += (safe.y - e.y) * Math.min(1, dt * 8);
+        }
+      }
+
+      // Contact damage with player
+      if (
+        p.invulnTimer <= 0 &&
+        p.fallingTimer <= 0 &&
+        Math.hypot(p.x - e.x, p.y - e.y) < e.r + 14
+      ) {
+        this.damagePlayer(e.kind === 'boss' ? 16 : 11, 'HIT');
+        const ang = Math.atan2(p.y - e.y, p.x - e.x);
+        p.vx = Math.cos(ang) * 280;
+        p.vy = Math.sin(ang) * 280;
       }
     }
   }
 
-  private damagePlayer(dmg: number, knockAng: number) {
-    const p = this.player;
-    p.hp = Math.max(0, p.hp - dmg);
-    p.invuln = 0.72;
-    p.x = Math.max(this.padX + 10, Math.min(this.worldW - this.padX - 10, p.x + Math.cos(knockAng) * 14));
-    p.y = Math.max(this.padY + 12, Math.min(this.worldH - this.padY - 10, p.y + Math.sin(knockAng) * 14));
-    this.shake = 8;
-    this.chromaKick = 0.9;
-    this.hitStop = 0.04;
-    SFX.hurt();
-    this.addFloat(p.x, p.y - 16, `-${dmg}`, '#ff5274');
-    this.spawnBurst(p.x, p.y, '#ff5274', 14);
-
-    // Bad-Trip Paranoia Thorns counter-burst!
-    const allChains = [this.chains.melee, this.chains.cast, this.chains.dash];
-    const thornChain = allChains.find(c => c.paranoiaThorns);
-    if (thornChain) {
-      for (let k = 0; k < 6; k++) {
-        const a = (k * Math.PI * 2) / 6;
-        this.spawnPlayerBolt(p.x, p.y, a, 22 * this.getEffectiveMult(thornChain), 230, 1, '#ff5274', 2, thornChain, true);
-      }
+  private updateBossAI(
+    boss: InternalEnemy,
+    dt: number,
+    _dist: number,
+    toPlayer: number
+  ): void {
+    const hpRatio = boss.hp / boss.maxHp;
+    const newStage = hpRatio < 0.35 ? 3 : hpRatio < 0.7 ? 2 : 1;
+    if (newStage !== boss.bossStage) {
+      boss.bossStage = newStage;
+      boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+      this.spawnCallout(
+        `DEFAULT MODE · PHASE ${newStage}`,
+        boss.x,
+        boss.y - 54,
+        '#ff168a',
+        '#ffd500',
+        '#0b0b10',
+        1.15
+      );
+      // Summon 2 hounds on stage transition
+      this.spawnEnemyAt('hound', 210, 170, 'lucid');
+      this.spawnEnemyAt('hound', 830, 420, 'hyperspace');
     }
 
-    if (p.hp <= 0) this.cb.onPlayerDefeated();
+    // Smooth majestic hover over central dais
+    const targetX = this.stage.worldW * 0.5 + Math.cos(this.time * 0.85) * 115;
+    const targetY = this.stage.worldH * 0.5 + Math.sin(this.time * 1.1) * 75;
+    boss.x += (targetX - boss.x) * Math.min(1, dt * 2.2);
+    boss.y += (targetY - boss.y) * Math.min(1, dt * 2.2);
+
+    boss.aiTimer -= dt;
+    if (boss.aiTimer <= 0.55) boss.telegraph = (0.55 - boss.aiTimer) / 0.55;
+    if (boss.aiTimer <= 0) {
+      boss.telegraph = 0;
+      boss.aiTimer = boss.bossStage === 3 ? 1.35 : 1.8;
+      // Alternating Two-Frequency Curtain — rewards flipping mid-wave!
+      const pattern = Math.floor(this.time) % 2;
+      if (pattern === 0) {
+        const count = boss.bossStage === 3 ? 14 : 10;
+        const waveFreq: Frequency = boss.freq;
+        for (let k = 0; k < count; k++) {
+          const a = toPlayer + (k / count) * Math.PI * 2;
+          this.spawnEnemyBullet(boss.x, boss.y, a, 235, waveFreq, 14);
+        }
+        boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+      } else {
+        // Dual-frequency intertwined spiral bursts!
+        for (let k = -2; k <= 2; k++) {
+          this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.2, 275, 'lucid', 13);
+          this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.2 + 0.1, 225, 'hyperspace', 13);
+        }
+      }
+    }
   }
 
-  private updateProjectiles(dt: number) {
+  private spawnEnemyBullet(
+    x: number,
+    y: number,
+    angle: number,
+    speed: number,
+    freq: Frequency,
+    dmg: number
+  ): void {
+    this.bullets.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      r: 8.5,
+      fromPlayer: false,
+      freq,
+      dmg,
+      life: 4.0,
+      hitIds: new Set(),
+      hitMirrors: new Set(),
+      trail: [],
+    });
+  }
+
+  private updateBullets(dt: number): void {
     const p = this.player;
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const b = this.projectiles[i];
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
       b.life -= dt;
-
-      if (b.life <= 0 || b.x < this.padX || b.x > this.worldW - this.padX || b.y < this.padY || b.y > this.worldH - this.padY) {
-        this.projectiles.splice(i, 1);
+      if (b.life <= 0) {
+        this.bullets.splice(i, 1);
         continue;
       }
 
-      // Pillar collision (non-waves stop on pillars)
-      if (!b.isWave && this.pillars.some(pil => Math.hypot(b.x - pil.x, b.y - pil.y) < pil.r + b.radius - 2)) {
-        this.spawnBurst(b.x, b.y, b.color, 5);
-        this.projectiles.splice(i, 1);
+      // Homing guidance for Hyper Nova shards
+      if (b.isHoming && b.fromPlayer && this.enemies.length > 0) {
+        let nearest = this.enemies[0];
+        let bestD = 9999;
+        for (const e of this.enemies) {
+          const d = Math.hypot(e.x - b.x, e.y - b.y);
+          if (d < bestD) {
+            bestD = d;
+            nearest = e;
+          }
+        }
+        const desired = Math.atan2(nearest.y - b.y, nearest.x - b.x);
+        const cur = Math.atan2(b.vy, b.vx);
+        const spd = Math.hypot(b.vx, b.vy);
+        const nextA = cur + this.wrapAngle(desired - cur) * Math.min(1, dt * 6.5);
+        b.vx = Math.cos(nextA) * spd;
+        b.vy = Math.sin(nextA) * spd;
+      }
+
+      b.trail.push({ x: b.x, y: b.y });
+      if (b.trail.length > 6) b.trail.shift();
+
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+
+      if (b.x < -30 || b.x > this.stage.worldW + 30 || b.y < -30 || b.y > this.stage.worldH + 30) {
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      // Cover Pillar collision
+      let pillarHit = false;
+      for (const pil of this.stage.pillars) {
+        if (pil.hp <= 0) continue;
+        if (
+          b.x + b.r > pil.x &&
+          b.x - b.r < pil.x + pil.w &&
+          b.y + b.r > pil.y &&
+          b.y - b.r < pil.y + pil.h
+        ) {
+          pil.hp = Math.max(0, pil.hp - (b.fromPlayer ? 10 : 8));
+          this.spawnParticles(b.x, b.y, '#00e5ff', 5, 'dot');
+          pillarHit = true;
+          break;
+        }
+      }
+      if (pillarHit) {
+        this.bullets.splice(i, 1);
         continue;
       }
 
       if (b.fromPlayer) {
-        for (const e of this.enemies) {
-          if (e.hp > 0 && !b.hitIds.has(e.id) && Math.hypot(b.x - e.x, b.y - e.y) < e.radius + b.radius + 2) {
-            b.hitIds.add(e.id);
-            this.damageEnemy(e, b.dmg, Math.atan2(b.vy, b.vx), b.mods, !!b.deflected);
-            if (b.pierce > 0) b.pierce--;
-            else { b.life = 0; break; }
+        // 1. Prism Mirror Refraction!
+        let splitTriggered = false;
+        for (const m of this.stage.mirrors) {
+          if (b.hitMirrors.has(m.id)) continue;
+          if (Math.hypot(b.x - m.x, b.y - m.y) <= m.r + b.r + 6) {
+            b.hitMirrors.add(m.id);
+            m.pulse = 1;
+            this.triggerPrismSplit(m, b);
+            splitTriggered = true;
+            break;
           }
+        }
+        if (splitTriggered) {
+          this.bullets.splice(i, 1);
+          continue;
+        }
+
+        // 2. Enemy hit
+        let remove = false;
+        for (const e of this.enemies) {
+          if (b.hitIds.has(e.id)) continue;
+          if (Math.hypot(e.x - b.x, e.y - b.y) <= e.r + b.r) {
+            b.hitIds.add(e.id);
+            this.damageEnemy(e, b.dmg, !!b.isPrismRay);
+
+            // Boon: Jester Split spawns bouncing mini-orbs on Cast hit!
+            if (this.mods.castFractalOrbs && !b.isPrismRay) {
+              for (let k = 0; k < 2; k++) {
+                const a = Math.atan2(b.vy, b.vx) + (k === 0 ? 1.2 : -1.2);
+                this.bullets.push({
+                  x: b.x,
+                  y: b.y,
+                  vx: Math.cos(a) * 420,
+                  vy: Math.sin(a) * 420,
+                  r: 5.5,
+                  fromPlayer: true,
+                  freq: this.freq,
+                  isPrismRay: true,
+                  dmg: b.dmg * 0.55,
+                  life: 0.65,
+                  hitIds: new Set([e.id]),
+                  hitMirrors: new Set(),
+                  trail: [],
+                });
+              }
+            }
+
+            if ((b.pierceLeft ?? 0) > 0) {
+              b.pierceLeft!--;
+            } else {
+              remove = true;
+              break;
+            }
+          }
+        }
+        if (remove) {
+          this.bullets.splice(i, 1);
         }
       } else {
-        const dp = Math.hypot(b.x - p.x, b.y - p.y);
-        // Graze mechanic while dashing or narrowly dodging!
-        if (!b.grazed && dp < 24 && (p.dashTimer > 0 || dp > 12)) {
-          b.grazed = true;
-          this.gainResonance(7);
-          this.spawnBurst(p.x, p.y, '#58e8ff', 4);
-        }
-        if (dp < 8 + b.radius && p.invuln <= 0) {
-          this.damagePlayer(b.dmg, Math.atan2(b.vy, b.vx));
-          this.projectiles.splice(i, 1);
-        }
-      }
-    }
-  }
-
-  private updateOrbitBlades(dt: number) {
-    for (let i = this.orbitBlades.length - 1; i >= 0; i--) {
-      const ob = this.orbitBlades[i];
-      ob.angle += dt * 5.2;
-      ob.life -= dt;
-      if (ob.life <= 0) { this.orbitBlades.splice(i, 1); continue; }
-      const bx = this.player.x + Math.cos(ob.angle) * 28;
-      const by = this.player.y + Math.sin(ob.angle) * 24;
-      for (const e of this.enemies) {
-        if (e.hp > 0 && Math.hypot(e.x - bx, e.y - by) < e.radius + 7 && e.hitFlash <= 0) {
-          this.damageEnemy(e, ob.dmg, ob.angle, this.chains.dash, false);
-        }
-      }
-    }
-  }
-
-  private updateClones(dt: number) {
-    for (let i = this.clones.length - 1; i >= 0; i--) {
-      const c = this.clones[i];
-      c.timer -= dt;
-      if (c.timer <= 0) {
-        this.spawnBurst(c.x, c.y, '#d866c4', 20);
-        this.shake = Math.max(this.shake, 4);
-        SFX.hit(true);
-        for (const e of this.enemies) {
-          if (e.hp > 0 && Math.hypot(e.x - c.x, e.y - c.y) < 62) {
-            this.damageEnemy(e, c.dmg, Math.atan2(e.y - c.y, e.x - c.x), this.chains.dash, true);
+        // Enemy bullet vs Player — ONLY solid when matching active frequency!
+        if (b.freq !== this.freq) continue;
+        const distP = Math.hypot(p.x - b.x, p.y - b.y);
+        if (distP <= b.r + 13) {
+          if (p.dashTimer > 0 && this.mods.dashPerfectSlowMo && this.slowMoTimer <= 0) {
+            // Boon: Temporal Suture perfect dodge!
+            this.slowMoTimer = 0.42;
+            this.flipCooldown = 0;
+            this.bumpSync(0.4);
+            audio.sfxParry();
+            this.spawnCallout('PHASE DODGE!!', p.x, p.y - 34, '#00e5ff', '#0b0b10', '#ffffff', 0.95);
+            this.bullets.splice(i, 1);
+            continue;
+          }
+          if (p.invulnTimer <= 0 && p.fallingTimer <= 0) {
+            this.damagePlayer(b.dmg, 'HIT');
+            this.bullets.splice(i, 1);
           }
         }
-        this.clones.splice(i, 1);
       }
     }
   }
 
-  private updateEchoes(dt: number) {
-    for (let i = this.echoes.length - 1; i >= 0; i--) {
-      this.echoes[i].timer -= dt;
-      if (this.echoes[i].timer <= 0) {
-        const fn = this.echoes[i].fn;
-        this.echoes.splice(i, 1);
-        fn();
+  private triggerPrismSplit(
+    mirror: { id: string; x: number; y: number; r: number },
+    inBullet: InternalBullet
+  ): void {
+    audio.sfxPrismSplit();
+    this.bumpSync(0.35);
+    this.shakeMag = Math.max(this.shakeMag, 6);
+    this.spawnCallout('PRISM SPLIT!!', mirror.x, mirror.y - 34, '#ffd500', '#0b0b10', '#ffffff', 0.96);
+    this.spawnParticles(mirror.x, mirror.y, '#ffd500', 14, 'spark');
+
+    const rayCount = 3 + this.mods.mirrorExtraRays + (this.freq === 'hyperspace' ? 1 : 0);
+    const baseDmg = inBullet.dmg * this.mods.mirrorDamageMult * 1.25;
+    const colors = ['#ffd500', '#ff168a', '#00f0ff', '#c6ff00'];
+
+    // Aim rays directly at up to rayCount enemies, with angular fan fallback!
+    const sorted = [...this.enemies].sort(
+      (a, b) =>
+        Math.hypot(a.x - mirror.x, a.y - mirror.y) -
+        Math.hypot(b.x - mirror.x, b.y - mirror.y)
+    );
+
+    const baseAng = Math.atan2(inBullet.vy, inBullet.vx);
+    for (let i = 0; i < rayCount; i++) {
+      let ang: number;
+      let targetDist = 420;
+      if (i < sorted.length) {
+        const tgt = sorted[i];
+        ang = Math.atan2(tgt.y - mirror.y, tgt.x - mirror.x);
+        targetDist = Math.hypot(tgt.x - mirror.x, tgt.y - mirror.y);
+        this.damageEnemy(tgt, baseDmg, true);
+      } else {
+        ang = baseAng + (i - (rayCount - 1) * 0.5) * 0.42;
+      }
+      this.beams.push({
+        x1: mirror.x,
+        y1: mirror.y,
+        x2: mirror.x + Math.cos(ang) * Math.min(540, Math.max(220, targetDist)),
+        y2: mirror.y + Math.sin(ang) * Math.min(540, Math.max(220, targetDist)),
+        color: colors[i % colors.length],
+        life: 0.24,
+        maxLife: 0.24,
+        width: 7,
+      });
+    }
+  }
+
+  private damageEnemy(e: InternalEnemy, dmg: number, isCrit: boolean): void {
+    e.hp -= dmg;
+    e.hitFlash = 0.11;
+    audio.sfxHit();
+    this.bumpSync(isCrit ? 0.16 : 0.08);
+
+    const splatColor = isCrit
+      ? '#ffd500'
+      : this.freq === 'lucid'
+      ? '#00e5ff'
+      : '#ff168a';
+    this.spawnParticles(e.x, e.y, splatColor, isCrit ? 12 : 7, 'splat');
+
+    if (isCrit) {
+      this.spawnCallout(`${Math.round(dmg)}!!`, e.x, e.y - 24, '#ffd500', '#0b0b10', '#ffffff', 0.78);
+    }
+
+    if (e.hp <= 0) {
+      audio.sfxKill();
+      this.shakeMag = Math.max(this.shakeMag, e.kind === 'boss' ? 18 : 7);
+      this.tracesEarnedChamber += Math.round(
+        (e.kind === 'boss' ? 35 : 3) * this.mods.traceDropMult
+      );
+      this.spawnParticles(e.x, e.y, '#0b0b10', 10, 'splat');
+      this.spawnParticles(e.x, e.y, splatColor, 14, 'spark');
+      if (e.kind === 'boss') {
+        this.spawnCallout(
+          'DEFAULT MODE SHATTERED!!',
+          e.x,
+          e.y - 30,
+          '#c6ff00',
+          '#0b0b10',
+          '#ffffff',
+          1.25
+        );
       }
     }
   }
 
-  private updateEffects(dt: number) {
-    // Update real-time flowing cosmic scarf ribbon behind Psychonaut
-    if (this.scarfNodes.length > 0) {
-      this.scarfNodes[0].x = this.player.x - this.player.facing * 5;
-      this.scarfNodes[0].y = this.player.y - 12;
-      for (let i = 1; i < this.scarfNodes.length; i++) {
-        const prev = this.scarfNodes[i - 1], cur = this.scarfNodes[i];
-        const waveX = -this.player.facing * 3.5 + Math.sin(this.time * 7 + i * 0.9) * 1.4;
-        const waveY = Math.cos(this.time * 5 + i) * 1.1;
-        cur.x += (prev.x + waveX - cur.x) * Math.min(1, dt * 18);
-        cur.y += (prev.y + waveY - cur.y) * Math.min(1, dt * 18);
+  private damagePlayer(dmg: number, label: string): void {
+    const p = this.player;
+    p.hp = Math.max(0, p.hp - dmg);
+    p.hitFlash = 0.18;
+    p.invulnTimer = 0.75;
+    this.shakeMag = Math.max(this.shakeMag, 10);
+    this.syncMult = Math.max(1.0, +(this.syncMult * 0.72).toFixed(2));
+    audio.sfxHurt();
+    this.spawnParticles(p.x, p.y, '#ff168a', 12, 'splat');
+
+    if (p.hp <= 0) {
+      if (this.deathDefianceLeft > 0) {
+        this.deathDefianceLeft--;
+        p.hp = Math.max(25, Math.round(p.maxHp * 0.38));
+        p.invulnTimer = 1.6;
+        this.bullets = this.bullets.filter((b) => b.fromPlayer);
+        this.flipCooldown = 0;
+        this.triggerFlip();
+        this.spawnCallout(
+          'SECOND THRESHOLD!!',
+          p.x,
+          p.y - 56,
+          '#ffd500',
+          '#0b0b10',
+          '#ffffff',
+          1.2
+        );
+      } else {
+        this.paused = true;
+        this.callbacks.onPlayerDefeated({
+          tracesEarned: this.tracesEarnedChamber,
+          realityDrops: this.realityDropsChamber,
+        });
       }
+    } else if (label !== 'VOID FALL') {
+      this.spawnCallout(`-${Math.round(dmg)}`, p.x, p.y - 28, '#ff168a', '#ffffff', '#0b0b10', 0.8);
     }
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const sw = this.shockwaves[i];
-      sw.life -= dt;
-      sw.r = sw.maxR * (1 - sw.life / sw.maxLife);
-      if (sw.life <= 0) this.shockwaves.splice(i, 1);
+    this.emitHud();
+  }
+
+  private updateMirrorsAndBeams(dt: number): void {
+    for (const m of this.stage.mirrors) {
+      m.angle += dt * 1.1;
+      if (m.pulse > 0) m.pulse = Math.max(0, m.pulse - dt * 3.5);
     }
-    for (let i = this.slashes.length - 1; i >= 0; i--) {
-      this.slashes[i].life -= dt;
-      if (this.slashes[i].life <= 0) this.slashes.splice(i, 1);
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      this.beams[i].life -= dt;
+      if (this.beams[i].life <= 0) this.beams.splice(i, 1);
     }
+  }
+
+  private updateFallingUnits(dt: number): void {
+    for (let i = this.falling.length - 1; i >= 0; i--) {
+      this.falling[i].t += dt * 1.45;
+      if (this.falling[i].t >= 1) this.falling.splice(i, 1);
+    }
+  }
+
+  private updateParticles(dt: number): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
-      pt.x += pt.vx * dt; pt.y += pt.vy * dt;
-      pt.vx *= 0.92; pt.vy *= 0.92;
       pt.life -= dt;
-      if (pt.life <= 0) this.particles.splice(i, 1);
-    }
-    for (let i = this.afterimages.length - 1; i >= 0; i--) {
-      this.afterimages[i].life -= dt;
-      if (this.afterimages[i].life <= 0) this.afterimages.splice(i, 1);
-    }
-    for (let i = this.floaters.length - 1; i >= 0; i--) {
-      this.floaters[i].y -= 18 * dt;
-      this.floaters[i].life -= dt;
-      if (this.floaters[i].life <= 0) this.floaters.splice(i, 1);
+      if (pt.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= Math.pow(0.12, dt);
+      pt.vy *= Math.pow(0.12, dt);
     }
   }
 
-  public spawnShockwave(x: number, y: number, maxR: number, color: string) {
-    this.shockwaves.push({ x, y, r: 4, maxR, color, life: 0.24, maxLife: 0.24 });
+  private updateCallouts(dt: number): void {
+    for (let i = this.callouts.length - 1; i >= 0; i--) {
+      this.callouts[i].life -= dt;
+      if (this.callouts[i].life <= 0) this.callouts.splice(i, 1);
+    }
   }
 
-  public spawnBurst(x: number, y: number, color: string, count: number) {
+  private updateShake(dt: number): void {
+    if (this.shakeMag > 0.2) {
+      this.shakeX = (Math.random() - 0.5) * 2 * this.shakeMag;
+      this.shakeY = (Math.random() - 0.5) * 2 * this.shakeMag;
+      this.shakeMag *= Math.pow(0.002, dt);
+    } else {
+      this.shakeMag = 0;
+      this.shakeX = 0;
+      this.shakeY = 0;
+    }
+  }
+
+  private spawnParticles(
+    x: number,
+    y: number,
+    color: string,
+    count: number,
+    shape: 'dot' | 'spark' | 'splat'
+  ): void {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 35 + Math.random() * 115;
+      const spd = 70 + Math.random() * 240;
       this.particles.push({
-        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-        size: Math.random() < 0.35 ? 2 : 1, color, emissive: true,
-        life: 0.28 + Math.random() * 0.28, maxLife: 0.56
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        r: shape === 'splat' ? 3.5 + Math.random() * 4.5 : 3 + Math.random() * 4,
+        color,
+        ink: shape === 'splat',
+        life: 0.22 + Math.random() * 0.24,
+        maxLife: 0.46,
+        shape,
       });
     }
   }
 
-  public addFloat(x: number, y: number, text: string, color: string) {
-    this.floaters.push({ x, y, text, color, life: 0.95 });
+  private spawnCallout(
+    text: string,
+    x: number,
+    y: number,
+    bg: string,
+    fg: string,
+    stroke: string,
+    scale: number
+  ): void {
+    let cy = Math.max(70, Math.min(this.stage.worldH - 70, y));
+    for (const existing of this.callouts) {
+      if (Math.hypot(existing.x - x, existing.y - cy) < 110) {
+        cy = Math.max(60, cy - 42);
+      }
+    }
+    this.callouts.push({
+      text,
+      x: Math.max(120, Math.min(this.stage.worldW - 120, x)),
+      y: cy,
+      bg,
+      fg,
+      stroke,
+      tilt: (Math.random() - 0.5) * 0.14 - 0.04,
+      life: 0.92,
+      maxLife: 0.92,
+      scale,
+    });
   }
 
-  private traceOctagonPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, cut: number) {
-    ctx.beginPath();
-    ctx.moveTo(x + cut, y);
-    ctx.lineTo(x + w - cut, y);
-    ctx.lineTo(x + w, y + cut);
-    ctx.lineTo(x + w, y + h - cut);
-    ctx.lineTo(x + w - cut, y + h);
-    ctx.lineTo(x + cut, y + h);
-    ctx.lineTo(x, y + h - cut);
-    ctx.lineTo(x, y + cut);
-    ctx.closePath();
+  private resolveCircleRect(
+    body: { x: number; y: number },
+    r: number,
+    rx: number,
+    ry: number,
+    rw: number,
+    rh: number
+  ): void {
+    const cx = Math.max(rx, Math.min(body.x, rx + rw));
+    const cy = Math.max(ry, Math.min(body.y, ry + rh));
+    const dx = body.x - cx;
+    const dy = body.y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist < r && dist > 0.001) {
+      const push = r - dist;
+      body.x += (dx / dist) * push;
+      body.y += (dy / dist) * push;
+    }
   }
 
-  // =========================================================================
-  // RENDER TO DUAL 480x270 DIFFUSE + EMISSIVE BUFFERS -> WEBGL2 POST SHADER!
-  // =========================================================================
-  public render(pipe: WebGLPixelPipeline, slowMoHeld: boolean) {
-    pipe.clearBuffers();
-    const dCtx = pipe.diffCtx;
-    const eCtx = pipe.emiCtx;
-    const lights: PointLight[] = [];
+  private wrapAngle(a: number): number {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
 
-    const sx = this.shake > 0.2 ? Math.round((Math.random() - 0.5) * this.shake) : 0;
-    const sy = this.shake > 0.2 ? Math.round((Math.random() - 0.5) * this.shake) : 0;
-    const cx = Math.round(this.camX) + sx;
-    const cy = Math.round(this.camY) + sy;
+  private emitHud(): void {
+    const boss = this.enemies.find((e) => e.kind === 'boss');
+    this.callbacks.onHudUpdate({
+      hp: Math.ceil(this.player.hp),
+      maxHp: this.player.maxHp,
+      freq: this.freq,
+      flipCooldownRatio: this.mods.flipCooldown > 0 ? this.flipCooldown / this.mods.flipCooldown : 0,
+      syncMult: this.syncMult,
+      traces: this.tracesEarnedChamber,
+      waveIndex: this.waveIndex + 1,
+      waveCount: this.waveCount,
+      enemiesAlive: this.enemies.length,
+      stageName: this.stage.name,
+      stageSubtitle: this.stage.subtitle,
+      bossName: boss ? 'THE DEFAULT MODE' : null,
+      bossHpRatio: boss ? Math.max(0, boss.hp / boss.maxHp) : 0,
+      deathDefianceLeft: this.deathDefianceLeft,
+      realityDropsRun: this.realityDropsTotal,
+    });
+  }
 
-    // 1. Twinkling parallax stars in the live GLSL Cosmic Nebula Abyss (transparent diffuse outside octagon!)
-    for (const st of this.stars) {
-      const px = Math.floor((st.x - cx * 0.16 + 480) % 480);
-      const py = Math.floor((st.y - cy * 0.16 + 270) % 270);
-      const tw = 0.45 + 0.55 * Math.sin(this.time * 2.2 + st.ph);
-      eCtx.globalAlpha = tw * 0.72;
-      eCtx.fillStyle = st.col;
-      eCtx.fillRect(px, py, st.s, st.s);
+  private draw(): void {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(320, Math.round(rect.width));
+    const cssH = Math.max(200, Math.round(rect.height));
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
     }
-    eCtx.globalAlpha = 1;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 2. HADES-STYLE CHAMFERED OCTAGONAL FLOATING SANCTUARY PLATFORM!
-    const rx0 = this.padX - cx, ry0 = this.padY - cy;
-    const rw = this.worldW - this.padX * 2, rh = this.worldH - this.padY * 2;
-    const cut = 56;
+    const snap: RenderSnapshot = {
+      time: this.time,
+      stage: this.stage,
+      freq: this.freq,
+      prevFreq: this.prevFreq,
+      flipAnim: this.flipAnim,
+      flipDir: this.flipDir,
+      shakeX: this.shakeX,
+      shakeY: this.shakeY,
+      slowMo: this.slowMoTimer > 0 ? Math.min(1, this.slowMoTimer * 2.5) : 0,
+      syncMult: this.syncMult,
+      player: this.player,
+      enemies: this.enemies,
+      falling: this.falling,
+      bullets: this.bullets,
+      beams: this.beams,
+      particles: this.particles,
+      callouts: this.callouts,
+      aimWorld: this.aimWorld,
+    };
+    this.renderer.render(this.ctx, cssW, cssH, snap);
+  }
 
-    // Sculpted 2.5D hanging obsidian-and-bronze cliff facets beneath the floating octagon!
-    const cliffDepth = 26;
-    dCtx.fillStyle = '#140f24';
-    dCtx.beginPath();
-    dCtx.moveTo(rx0, ry0 + rh - cut);
-    dCtx.lineTo(rx0 + cut, ry0 + rh);
-    dCtx.lineTo(rx0 + rw - cut, ry0 + rh);
-    dCtx.lineTo(rx0 + rw, ry0 + rh - cut);
-    dCtx.lineTo(rx0 + rw, ry0 + rh - cut + cliffDepth);
-    dCtx.lineTo(rx0 + rw - cut, ry0 + rh + cliffDepth);
-    dCtx.lineTo(rx0 + cut, ry0 + rh + cliffDepth);
-    dCtx.lineTo(rx0, ry0 + rh - cut + cliffDepth);
-    dCtx.closePath();
-    dCtx.fill();
-
-    // Warm bronze bevel along floating cliff face + glowing ultraviolet fissure!
-    dCtx.fillStyle = '#2a1f44';
-    dCtx.fillRect(rx0 + cut, ry0 + rh, rw - cut * 2, 7);
-    eCtx.strokeStyle = 'rgba(240, 184, 76, 0.42)';
-    eCtx.lineWidth = 1;
-    eCtx.beginPath();
-    eCtx.moveTo(rx0 + cut + 6, ry0 + rh + 12);
-    eCtx.lineTo(rx0 + rw - cut - 6, ry0 + rh + 12);
-    eCtx.stroke();
-
-    // Clip sanctuary stone floor strictly to the Octagon so live GLSL Cosmic Nebula frames all 4 angled corners!
-    dCtx.save();
-    this.traceOctagonPath(dCtx, rx0, ry0, rw, rh, cut);
-    dCtx.clip();
-
-    // Clear abyss stars inside the solid octagonal floor
-    eCtx.save();
-    this.traceOctagonPath(eCtx, rx0, ry0, rw, rh, cut);
-    eCtx.clip();
-    eCtx.clearRect(rx0 - 2, ry0 - 2, rw + 4, rh + 4);
-
-    // 2b. Carved Cosmic Temple Basalt Floor Tiles (warm plum/obsidian stone under amber torchlight!)
-    const minC = Math.max(1, Math.floor(cx / 32));
-    const maxC = Math.min(this.tileMap[0].length - 2, Math.ceil((cx + 480) / 32));
-    const minR = Math.max(1, Math.floor(cy / 32));
-    const maxR = Math.min(this.tileMap.length - 2, Math.ceil((cy + 270) / 32));
-
-    for (let r = minR; r <= maxR; r++) {
-      for (let c = minC; c <= maxC; c++) {
-        const v = this.tileMap[r][c];
-        const tx = c * 32 - cx;
-        const ty = r * 32 - cy;
-        dCtx.drawImage(this.diffSheet, v * 32, 160, 32, 32, tx, ty, 32, 32);
-        if (v === 2 || v === 4) {
-          eCtx.globalAlpha = 0.22;
-          eCtx.drawImage(this.emiSheet, v * 32, 160, 32, 32, tx, ty, 32, 32);
-          eCtx.globalAlpha = 1;
-        }
-      }
-    }
-
-    // Subtle inlaid golden sanctuary carpet-aisle leading to the North Portal (Hades Tartarus framing!)
-    dCtx.fillStyle = 'rgba(130, 52, 76, 0.26)';
-    dCtx.fillRect(320 - cx - 26, ry0 + 6, 52, rh - 12);
-    dCtx.strokeStyle = 'rgba(224, 164, 62, 0.45)';
-    dCtx.lineWidth = 1;
-    dCtx.strokeRect(320 - cx - 26, ry0 + 6, 52, rh - 12);
-
-    // 2c. Ornate 64x64 Cosmic Floor Mandala Medallion inlaid in arena center!
-    const mX = Math.round(320 - cx - 32), mY = Math.round(202 - cy - 32);
-    dCtx.drawImage(this.diffSheet, 0, 352, 64, 64, mX, mY, 64, 64);
-    eCtx.globalAlpha = 0.24 + (this.player.resonance / 100) * 0.42;
-    eCtx.drawImage(this.emiSheet, 0, 352, 64, 64, mX, mY, 64, 64);
-    eCtx.globalAlpha = 1;
-
-    dCtx.restore();
-    eCtx.restore();
-
-    // Ornate double-bevelled Gold & Obsidian Octagonal Rim Border
-    this.traceOctagonPath(dCtx, rx0, ry0, rw, rh, cut);
-    dCtx.strokeStyle = '#9c783c'; dCtx.lineWidth = 3; dCtx.stroke();
-    this.traceOctagonPath(eCtx, rx0 + 2, ry0 + 2, rw - 4, rh - 4, cut - 1);
-    eCtx.strokeStyle = 'rgba(240, 184, 76, 0.28)'; eCtx.lineWidth = 1; eCtx.stroke();
-
-    // 3. North Chamber Exit Portal Arch
-    const portScreenX = Math.round(this.portalX - cx);
-    const portScreenY = Math.round(this.portalY - cy);
-    dCtx.drawImage(this.diffSheet, 32, 192, 64, 64, portScreenX - 32, portScreenY - 38, 64, 64);
-    if (this.portalOpen) {
-      eCtx.drawImage(this.emiSheet, 32, 192, 64, 64, portScreenX - 32, portScreenY - 38, 64, 64);
-      lights.push({ x: portScreenX, y: portScreenY, radius: 125, r: 0.24, g: 0.92, b: 1.0, intensity: 1.45 + Math.sin(this.time * 5) * 0.2 });
-    }
-
-    // 3b. In-World Physical Entity Presence (Mantis behind glass slit / Flickering Machine Elf!)
-    if (this.chamberEntity === 'mantis') {
-      const ex = Math.round(320 - cx - 32), ey = Math.round(138 - cy - 32);
-      dCtx.drawImage(this.diffSheet, 0, 288, 64, 64, ex, ey, 64, 64);
-      eCtx.drawImage(this.emiSheet, 0, 288, 64, 64, ex, ey, 64, 64);
-      lights.push({ x: ex + 32, y: ey + 32, radius: 135, r: 0.25, g: 1.0, b: 0.62, intensity: 1.2 });
-    } else if (this.chamberEntity === 'elf') {
-      const ex = Math.round(320 - cx - 32 + Math.sin(this.time * 3.1) * 10);
-      const ey = Math.round(140 - cy - 32 + Math.cos(this.time * 2.4) * 6);
-      dCtx.drawImage(this.diffSheet, 64, 288, 64, 64, ex, ey, 64, 64);
-      eCtx.drawImage(this.emiSheet, 64, 288, 64, 64, ex, ey, 64, 64);
-      lights.push({ x: ex + 32, y: ey + 32, radius: 140, r: 0.95, g: 0.35, b: 0.95, intensity: 1.3 });
-    }
-
-    // 4. Animated 3-Frame Cosmic Braziers (fiery amber-gold Hades torchlight!)
-    const brFrame = Math.floor(this.time * 7) % 3;
-    for (const br of this.braziers) {
-      const bx = Math.round(br.x - cx), by = Math.round(br.y - cy);
-      const f = (brFrame + (br.x > 300 ? 1 : 0)) % 3;
-      dCtx.drawImage(this.diffSheet, (5 + f) * 32, 160, 32, 32, bx - 16, by - 22, 32, 32);
-      eCtx.drawImage(this.emiSheet, (5 + f) * 32, 160, 32, 32, bx - 16, by - 22, 32, 32);
-      lights.push({
-        x: bx, y: by - 6, radius: 145,
-        r: 1.0, g: 0.56, b: 0.22, intensity: 1.25 + Math.sin(this.time * 8 + br.x) * 0.18
-      });
-    }
-
-    // 4b. Floating Atmospheric Embers & Dust Motes
-    for (const m of this.dustMotes) {
-      const my = this.padY + ((m.y - this.time * m.vy) % (this.worldH - this.padY * 2) + (this.worldH - this.padY * 2)) % (this.worldH - this.padY * 2);
-      const mx = m.x + Math.sin(this.time * 1.4 + m.ph) * 6;
-      const sxm = Math.round(mx - cx), sym = Math.round(my - cy);
-      if (sxm >= 0 && sxm < 480 && sym >= 0 && sym < 270) {
-        eCtx.globalAlpha = 0.25 + 0.25 * Math.sin(this.time * 3 + m.ph);
-        eCtx.fillStyle = m.col;
-        eCtx.fillRect(sxm, sym, 1, 1);
-      }
-    }
-    eCtx.globalAlpha = 1;
-
-    // 5. Hades-Style Floor Telegraph Rings, Shockwaves & Crimson Sightlines
-    for (const sw of this.shockwaves) {
-      const wx = Math.round(sw.x - cx), wy = Math.round(sw.y - cy);
-      const alpha = Math.max(0, sw.life / sw.maxLife);
-      eCtx.save();
-      eCtx.globalAlpha = alpha * 0.85;
-      eCtx.strokeStyle = sw.color;
-      eCtx.lineWidth = Math.max(1, Math.round(3 * alpha));
-      eCtx.beginPath();
-      eCtx.ellipse(wx, wy + 2, sw.r, sw.r * 0.55, 0, 0, Math.PI * 2);
-      eCtx.stroke();
-      eCtx.restore();
-    }
-
-    for (const e of this.enemies) {
-      const ex = Math.round(e.x - cx), ey = Math.round(e.y - cy);
-      if (e.telegraph > 0) {
-        eCtx.strokeStyle = 'rgba(255, 72, 112, 0.85)';
-        eCtx.lineWidth = 1;
-        eCtx.beginPath();
-        eCtx.moveTo(ex, ey);
-        eCtx.lineTo(ex + Math.cos(e.aimAngle) * 210, ey + Math.sin(e.aimAngle) * 210);
-        eCtx.stroke();
-      }
-      if (e.cd < 0.35 && e.cd > 0 && (e.kind === 'sentinel' || e.kind === 'boss_default' || e.kind === 'loop')) {
-        const pulse = 1 - e.cd / 0.35;
-        eCtx.strokeStyle = e.kind === 'boss_default' ? 'rgba(255, 110, 196, 0.65)' : 'rgba(240, 184, 76, 0.6)';
-        eCtx.lineWidth = 1;
-        eCtx.beginPath();
-        eCtx.ellipse(ex, ey + 5, (e.radius + 8) * (0.6 + pulse * 0.7), (e.radius + 8) * 0.45 * (0.6 + pulse * 0.7), 0, 0, Math.PI * 2);
-        eCtx.stroke();
-      }
-    }
-
-    // 6. Y-Sorted 2.5D Drawables (Pillars, Clones, Afterimages, 1.35x Bolder Enemies & Hero!)
-    type DrawItem = { y: number; draw: () => void };
-    const queue: DrawItem[] = [];
-
-    for (const pil of this.pillars) {
-      queue.push({
-        y: pil.y,
-        draw: () => {
-          const px = Math.round(pil.x - cx), py = Math.round(pil.y - cy);
-          dCtx.fillStyle = 'rgba(4,2,10,0.65)';
-          dCtx.beginPath(); dCtx.ellipse(px + 6, py + 7, 20, 7, 0, 0, Math.PI * 2); dCtx.fill();
-          dCtx.drawImage(this.diffSheet, 0, 192, 32, 64, px - 16, py - 52, 32, 64);
-          eCtx.drawImage(this.emiSheet, 0, 192, 32, 64, px - 16, py - 52, 32, 64);
-          lights.push({ x: px, y: py - 18, radius: 62, r: 0.95, g: 0.68, b: 0.3, intensity: 0.55 });
-        }
-      });
-    }
-
-    for (const cl of this.clones) {
-      queue.push({
-        y: cl.y,
-        draw: () => {
-          const px = Math.round(cl.x - cx), py = Math.round(cl.y - cy);
-          eCtx.globalAlpha = 0.8;
-          eCtx.drawImage(this.diffSheet, 128, 32, 32, 32, px - 20, py - 28, 40, 40);
-          eCtx.globalAlpha = 1;
-          lights.push({ x: px, y: py, radius: 56, r: 0.92, g: 0.32, b: 0.95, intensity: 0.95 });
-        }
-      });
-    }
-
-    for (const af of this.afterimages) {
-      queue.push({
-        y: af.y - 1,
-        draw: () => {
-          const px = Math.round(af.x - cx), py = Math.round(af.y - cy);
-          eCtx.save();
-          eCtx.globalAlpha = (af.life / af.maxLife) * 0.62;
-          eCtx.translate(px, py - 12);
-          if (af.flip) eCtx.scale(-1, 1);
-          eCtx.drawImage(this.emiSheet, af.sx, af.sy, 32, 32, -20, -18, 40, 40);
-          eCtx.restore();
-        }
-      });
-    }
-
-    for (const e of this.enemies) {
-      queue.push({
-        y: e.y,
-        draw: () => {
-          const px = Math.round(e.x - cx), py = Math.round(e.y - cy);
-          const f = Math.floor(e.stateT * 4) % 2;
-          dCtx.fillStyle = 'rgba(4,2,12,0.62)';
-          dCtx.beginPath(); dCtx.ellipse(px + 2, py + 8, e.radius * 1.1, e.radius * 0.48, 0, 0, Math.PI * 2); dCtx.fill();
-
-          if (e.kind === 'boss_default') {
-            dCtx.drawImage(this.diffSheet, f * 64, 96, 64, 64, px - 38, py - 50, 76, 76);
-            eCtx.drawImage(this.emiSheet, f * 64, 96, 64, 64, px - 38, py - 50, 76, 76);
-            if (e.hitFlash > 0) {
-              eCtx.fillStyle = 'rgba(255,255,255,0.65)';
-              eCtx.fillRect(px - 22, py - 34, 44, 48);
-            }
-            lights.push({ x: px, y: py - 10, radius: 155, r: 1.0, g: 0.3, b: 0.65, intensity: 1.45 });
-          } else {
-            const colMap: Record<string, number> = { loop: 0, spike: 2, weaver: 4, sentinel: 6 };
-            const sxTile = (colMap[e.kind] + f) * 32;
-            const sz = e.kind === 'sentinel' ? 44 : 38;
-            const half = sz >> 1;
-            dCtx.drawImage(this.diffSheet, sxTile, 64, 32, 32, px - half, py - half - 8, sz, sz);
-            eCtx.drawImage(this.emiSheet, sxTile, 64, 32, 32, px - half, py - half - 8, sz, sz);
-            if (e.hitFlash > 0) {
-              eCtx.fillStyle = 'rgba(255,255,255,0.75)';
-              eCtx.fillRect(px - 9, py - 16, 18, 20);
-            }
-            if (e.hp < e.maxHp) {
-              dCtx.fillStyle = '#0a0b16'; dCtx.fillRect(px - 12, py - half - 12, 24, 3);
-              eCtx.fillStyle = '#ff5274'; eCtx.fillRect(px - 11, py - half - 11, Math.max(1, Math.round(22 * (e.hp / e.maxHp))), 1);
-            }
-            if (e.spores > 0) {
-              eCtx.fillStyle = '#4cd99b';
-              for (let s = 0; s < e.spores; s++) eCtx.fillRect(px - 6 + s * 3, py - half - 16, 2, 2);
-            }
-            lights.push({
-              x: px, y: py - 6, radius: 62,
-              r: e.kind === 'spike' ? 1.0 : (e.kind === 'weaver' ? 0.35 : 1.0),
-              g: e.kind === 'weaver' ? 0.85 : 0.42,
-              b: e.kind === 'weaver' ? 1.0 : 0.35,
-              intensity: 0.72
-            });
-          }
-        }
-      });
-    }
-
-    // Player Psychonaut (1.35x heroic silhouette + flowing live physics scarf ribbon!)
-    queue.push({
-      y: this.player.y,
-      draw: () => {
-        const p = this.player;
-        const px = Math.round(p.x - cx), py = Math.round(p.y - cy);
-        dCtx.fillStyle = 'rgba(4,2,12,0.65)';
-        dCtx.beginPath(); dCtx.ellipse(px + 1, py + 8, 12, 5.5, 0, 0, Math.PI * 2); dCtx.fill();
-
-        // Flowing bioluminescent scarf ribbon physics trailing behind hero!
-        if (this.scarfNodes.length > 1) {
-          eCtx.save();
-          eCtx.lineCap = 'round';
-          for (let i = 1; i < this.scarfNodes.length; i++) {
-            const a = this.scarfNodes[i - 1], b = this.scarfNodes[i];
-            eCtx.strokeStyle = i < 3 ? '#58e8ff' : '#d866c4';
-            eCtx.globalAlpha = 0.85 - i * 0.12;
-            eCtx.lineWidth = Math.max(1, 4 - i * 0.55);
-            eCtx.beginPath();
-            eCtx.moveTo(Math.round(a.x - cx), Math.round(a.y - cy));
-            eCtx.lineTo(Math.round(b.x - cx), Math.round(b.y - cy));
-            eCtx.stroke();
-          }
-          eCtx.restore();
-        }
-
-        let sxTile = 0, syTile = 0;
-        if (p.dashTimer > 0) { sxTile = 0; syTile = 32; }
-        else if (p.slashTimer > 0) { sxTile = (1 + ((p.comboStep + 2) % 3)) * 32; syTile = 32; }
-        else if (Math.hypot(p.vx, p.vy) > 12) { sxTile = (4 + (Math.floor(p.animT * 10) % 4)) * 32; syTile = 0; }
-        else { sxTile = (Math.floor(p.animT * 4) % 4) * 32; syTile = 0; }
-
-        const blink = p.invuln > 0 && Math.floor(this.time * 24) % 2 === 0;
-        if (!blink) {
-          dCtx.save(); dCtx.translate(px, py - 12); if (p.facing < 0) dCtx.scale(-1, 1);
-          dCtx.drawImage(this.diffSheet, sxTile, syTile, 32, 32, -21, -20, 42, 42);
-          dCtx.restore();
-          eCtx.save(); eCtx.translate(px, py - 12); if (p.facing < 0) eCtx.scale(-1, 1);
-          eCtx.drawImage(this.emiSheet, sxTile, syTile, 32, 32, -21, -20, 42, 42);
-          eCtx.restore();
-        }
-
-        // Dynamic cosmic lantern light radiating from Psychonaut!
-        lights.unshift({
-          x: px, y: py - 6,
-          radius: p.breakthroughTimer > 0 ? 190 : 148,
-          r: p.breakthroughTimer > 0 ? 1.0 : 0.42,
-          g: p.breakthroughTimer > 0 ? 0.48 : 0.86,
-          b: 1.0,
-          intensity: p.breakthroughTimer > 0 ? 1.6 : 1.2
-        });
-
-        // Crisp stylized diamond aim reticle
-        const rx = Math.round(px + Math.cos(p.aimAngle) * 30);
-        const ry = Math.round(py - 5 + Math.sin(p.aimAngle) * 30);
-        eCtx.fillStyle = '#ffe184';
-        eCtx.fillRect(rx - 2, ry, 5, 1);
-        eCtx.fillRect(rx, ry - 2, 1, 5);
+  private bindInputs(): void {
+    window.addEventListener('keydown', (e) => {
+      if (this.paused) return;
+      this.keys.add(e.code);
+      if (e.code === 'Space' || e.code === 'KeyQ' || e.code === 'KeyE') {
+        e.preventDefault();
+        this.triggerFlip();
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        e.preventDefault();
+        this.triggerDash();
+      } else if (e.code === 'KeyJ') {
+        this.triggerSlash();
+      } else if (e.code === 'KeyK') {
+        this.triggerCast();
       }
     });
-
-    queue.sort((a, b) => a.y - b.y);
-    for (const item of queue) item.draw();
-
-    // 7. Ophanim Orbit Blades
-    for (const ob of this.orbitBlades) {
-      const bx = Math.round(this.player.x + Math.cos(ob.angle) * 30 - cx);
-      const by = Math.round(this.player.y + Math.sin(ob.angle) * 24 - cy);
-      eCtx.fillStyle = '#ffe184';
-      eCtx.fillRect(bx - 3, by - 3, 6, 6);
-      eCtx.fillStyle = '#ffffff';
-      eCtx.fillRect(bx - 1, by - 1, 2, 2);
-    }
-
-    // 8. HADES x KATANA-ZERO BROAD TAPERED CRESCENT SLASH SMEARS!
-    for (const sl of this.slashes) {
-      const t = sl.life / sl.maxLife;
-      const px = Math.round(sl.x - cx), py = Math.round(sl.y - cy - 5);
-      const a0 = sl.angle - sl.spread * 0.55;
-      const a1 = sl.angle + sl.spread * 0.55;
-      const outerR = sl.radius + 4;
-      const innerR = Math.max(8, sl.radius - (14 * t + 4));
-
-      eCtx.save();
-      eCtx.globalAlpha = Math.min(1, t * 1.35);
-      // Tapered filled crescent body
-      eCtx.fillStyle = sl.color;
-      eCtx.beginPath();
-      eCtx.arc(px, py, outerR, a0, a1);
-      eCtx.arc(px, py, innerR, a1, a0, true);
-      eCtx.closePath();
-      eCtx.fill();
-      // Razor white-gold leading edge
-      eCtx.strokeStyle = '#fff9e8';
-      eCtx.lineWidth = Math.max(1, Math.round(2.5 * t));
-      eCtx.beginPath();
-      eCtx.arc(px, py, outerR - 1, a0 + 0.08, a1 - 0.08);
-      eCtx.stroke();
-      eCtx.restore();
-      lights.push({ x: px + Math.cos(sl.angle) * 22, y: py + Math.sin(sl.angle) * 22, radius: 115, r: 0.65, g: 0.85, b: 1.0, intensity: t * 1.5 });
-    }
-
-    // 9. Projectiles (Crisp pixel sprites + emissive glow!)
-    for (const b of this.projectiles) {
-      const bx = Math.round(b.x - cx), by = Math.round(b.y - cy);
-      dCtx.drawImage(this.diffSheet, b.spriteIdx * 16, 256, 16, 16, bx - 8, by - 8, 16, 16);
-      eCtx.drawImage(this.emiSheet, b.spriteIdx * 16, 256, 16, 16, bx - 8, by - 8, 16, 16);
-      if (lights.length < 22) {
-        lights.push({
-          x: bx, y: by, radius: 38,
-          r: b.fromPlayer ? (b.deflected ? 1.0 : 0.35) : 1.0,
-          g: b.fromPlayer ? 0.9 : 0.32,
-          b: b.fromPlayer ? 1.0 : 0.62,
-          intensity: 0.72
-        });
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+    });
+    this.canvas.addEventListener('mousemove', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointerScreen.x = e.clientX - rect.left;
+      this.pointerScreen.y = e.clientY - rect.top;
+      this.touchAimActive = false;
+    });
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (this.paused) return;
+      audio.unlock();
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointerScreen.x = e.clientX - rect.left;
+      this.pointerScreen.y = e.clientY - rect.top;
+      this.touchAimActive = false;
+      if (e.button === 0) {
+        this.mouseDownL = true;
+        this.triggerSlash();
+      } else if (e.button === 2) {
+        this.mouseDownR = true;
+        this.triggerCast();
       }
-    }
-
-    // 10. Crisp Emissive Pixel Sparks & Floating Damage Numbers
-    for (const pt of this.particles) {
-      const px = Math.round(pt.x - cx), py = Math.round(pt.y - cy);
-      const ctx = pt.emissive ? eCtx : dCtx;
-      ctx.globalAlpha = Math.min(1, pt.life / pt.maxLife);
-      ctx.fillStyle = pt.color;
-      ctx.fillRect(px, py, pt.size, pt.size);
-    }
-    eCtx.globalAlpha = 1;
-
-    eCtx.font = 'bold 7px monospace';
-    eCtx.textAlign = 'center';
-    for (const fl of this.floaters) {
-      const fx = Math.round(fl.x - cx), fy = Math.round(fl.y - cy);
-      eCtx.globalAlpha = Math.min(1, fl.life * 1.5);
-      eCtx.fillStyle = '#080912';
-      eCtx.fillText(fl.text, fx + 1, fy + 1);
-      eCtx.fillStyle = fl.color;
-      eCtx.fillText(fl.text, fx, fy);
-    }
-    eCtx.globalAlpha = 1;
-
-    // 11. Present through WebGL2 2.5D Dynamic Lighting + Swirling Cosmic Nebula Shader!
-    const shaderParams: ShaderParams = {
-      time: this.time,
-      trip: this.player.resonance / 100,
-      breakthrough: this.player.breakthroughTimer > 0 ? Math.min(1, this.player.breakthroughTimer) : 0,
-      slowMo: slowMoHeld && this.player.focus > 4 ? 1 : 0,
-      chroma: this.chromaKick,
-      ambientR: this.isBossChamber ? 0.30 : 0.26,
-      ambientG: this.isBossChamber ? 0.16 : 0.19,
-      ambientB: this.isBossChamber ? 0.36 : 0.34
-    };
-    pipe.present(lights, shaderParams);
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouseDownL = false;
+      if (e.button === 2) this.mouseDownR = false;
+    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 }

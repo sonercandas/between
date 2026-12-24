@@ -1,472 +1,557 @@
 import './styles.css';
-import diffUrl from './assets/sprites_diffuse.png';
-import emiUrl from './assets/sprites_emissive.png';
-import portraitUrl from './assets/portraits.png';
-
-import { WebGLPixelPipeline } from './engine/webglPost';
-import { CombatEngine, InputState } from './game/combatEngine';
-import { compileLattice, HEX_CATALOG, LATTICE_SLOTS } from './data/hexCatalog';
+import { audio } from './audio/synth';
 import {
+  CHAPTERS,
+  CHAPTER_1_PATH,
+  DialogueChoice,
   buildIntroLog,
   buildMachineElfEncounter,
   buildMantisEncounter,
-  CHAPTER_1_PATH,
-  CHAPTERS
 } from './data/entities';
-import { HexWorkbench } from './ui/hexWorkbench';
-import { DialogueModal } from './ui/dialogueModal';
-import { SFX } from './audio/synth';
+import {
+  BoonDef,
+  BoonSlot,
+  MetaSave,
+  PatronId,
+  RunBuild,
+  computeCombatModifiers,
+  createInitialRunBuild,
+  getBoonById,
+  grantBoon,
+  loadMetaSave,
+  saveMetaSave,
+} from './data/roguelikeProgression';
+import { CombatEngine, HudState } from './game/combatEngine';
+import { openBoonModal } from './ui/boonModal';
+import { openDialogueModal } from './ui/dialogueModal';
+import { openSanctuaryModal } from './ui/sanctuaryModal';
 
-type GameScreen = 'title' | 'play' | 'workbench' | 'dialogue' | 'draft' | 'map' | 'end';
+// DOM references
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const hudTop = document.getElementById('hud-top')!;
+const hudBottom = document.getElementById('hud-bottom')!;
+const bossBar = document.getElementById('boss-bar')!;
+const bossNameEl = document.getElementById('boss-name')!;
+const bossFillEl = document.getElementById('boss-fill')!;
 
-function loadImg(src: string): Promise<HTMLImageElement> {
-  return new Promise((res, rej) => {
-    const img = new Image();
-    img.onload = () => res(img);
-    img.onerror = rej;
-    img.src = src;
+const barHp = document.getElementById('bar-hp')!;
+const valHp = document.getElementById('val-hp')!;
+const hudChap = document.getElementById('hud-chap')!;
+const hudRoom = document.getElementById('hud-room')!;
+const hudWave = document.getElementById('hud-wave')!;
+const hudSync = document.getElementById('hud-sync')!;
+const hudFreq = document.getElementById('hud-freq')!;
+const hudTraces = document.getElementById('hud-traces')!;
+const flipCdMask = document.getElementById('flip-cd-mask')!;
+const hudFlipChip = document.getElementById('hud-flip-chip')!;
+
+const titleOverlay = document.getElementById('title-overlay')!;
+const titleTracesEl = document.getElementById('title-traces')!;
+const modalOverlay = document.getElementById('modal-overlay')!;
+const touchLayer = document.getElementById('touch-layer')!;
+
+const btnStart = document.getElementById('btn-start')!;
+const btnTitleSanctuary = document.getElementById('btn-title-sanctuary')!;
+const btnTitleChapters = document.getElementById('btn-title-chapters')!;
+const btnBuild = document.getElementById('btn-build')!;
+const btnChapters = document.getElementById('btn-chapters')!;
+const btnTouch = document.getElementById('btn-touch')!;
+const btnVoice = document.getElementById('btn-voice')!;
+const btnMute = document.getElementById('btn-mute')!;
+
+// Persistent Meta & Active Run state
+let meta: MetaSave = loadMetaSave();
+let runBuild: RunBuild = createInitialRunBuild(meta);
+let runSeed = Date.now() & 0xffffff;
+let pathIndex = 0;
+let runTraces = 0;
+let runDrops = 0;
+let inRun = false;
+let touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+function refreshTitleTraces(): void {
+  titleTracesEl.textContent = `◈ ${meta.traces} TRACES`;
+}
+
+function renderLoadoutPips(): void {
+  const slots: BoonSlot[] = ['slash', 'cast', 'flip', 'dash'];
+  for (const slot of slots) {
+    const el = document.getElementById(`pips-${slot}`);
+    if (!el) continue;
+    let totalRanks = 0;
+    for (const [id, rank] of Object.entries(runBuild.boons)) {
+      const def = getBoonById(id);
+      if (def && def.slot === slot) totalRanks += rank;
+    }
+    el.innerHTML = '';
+    const cap = Math.min(6, totalRanks);
+    for (let i = 0; i < cap; i++) {
+      const pip = document.createElement('span');
+      pip.className = slot === 'flip' ? 'vc-pip hyper' : 'vc-pip';
+      el.appendChild(pip);
+    }
+  }
+}
+
+function updateHud(hud: HudState): void {
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
+  barHp.style.width = `${hpPct}%`;
+  valHp.textContent = `HP ${hud.hp} / ${hud.maxHp}${hud.deathDefianceLeft > 0 ? ' · ✦' : ''}`;
+  hudChap.textContent = 'CH. I';
+  hudRoom.textContent = hud.stageName;
+  hudWave.textContent = hud.bossName ? 'BOSS' : `WAVE ${hud.waveIndex}/${hud.waveCount}`;
+  hudSync.textContent = `SYNC ×${hud.syncMult.toFixed(1)}`;
+  hudFreq.textContent = hud.freq === 'lucid' ? 'LUCID' : 'HYPERSPACE';
+  hudTraces.textContent = `◈ ${meta.traces + runTraces + hud.traces}`;
+  flipCdMask.style.height = `${Math.round(hud.flipCooldownRatio * 100)}%`;
+
+  document.body.classList.toggle('freq-lucid', hud.freq === 'lucid');
+  document.body.classList.toggle('freq-hyperspace', hud.freq === 'hyperspace');
+
+  if (hud.bossName) {
+    bossBar.classList.remove('hidden');
+    bossNameEl.textContent = hud.bossName;
+    bossFillEl.style.width = `${Math.round(hud.bossHpRatio * 100)}%`;
+  } else {
+    bossBar.classList.add('hidden');
+  }
+}
+
+const engine = new CombatEngine(canvas, {
+  onHudUpdate: updateHud,
+  onChamberCleared: ({ tracesEarned, realityDrops }) => {
+    runTraces += tracesEarned;
+    runDrops += realityDrops;
+    meta.traces += tracesEarned;
+    meta.totalRealityDrops += realityDrops;
+    meta.bestChamber = Math.max(meta.bestChamber, pathIndex + 1);
+    saveMetaSave(meta);
+    refreshTitleTraces();
+
+    const node = CHAPTER_1_PATH[pathIndex];
+    if (node.type === 'boss') {
+      meta.victories += 1;
+      saveMetaSave(meta);
+      showRunSummary(true);
+      return;
+    }
+
+    // Within-Run Roguelike Boon Draft after clearing a combat chamber!
+    engine.setPaused(true);
+    audio.setMusicMode('explore');
+    const patronBias: PatronId = pathIndex === 0 ? 'log' : 'mantis';
+    openBoonModal({
+      build: runBuild,
+      title: 'CHAMBER CLEARED · SELECT A BOON',
+      subtitle: `+${tracesEarned} TRACES COLLECTED · CHOOSE ONE UPGRADE FOR THIS RUN`,
+      patronBias,
+      onPick: (boon: BoonDef) => {
+        audio.sfxUi(true);
+        grantBoon(runBuild, boon.id);
+        renderLoadoutPips();
+        engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+        advancePath();
+      },
+    });
+  },
+  onPlayerDefeated: ({ tracesEarned, realityDrops }) => {
+    runTraces += tracesEarned;
+    runDrops += realityDrops;
+    meta.traces += tracesEarned;
+    meta.totalRealityDrops += realityDrops;
+    saveMetaSave(meta);
+    refreshTitleTraces();
+    audio.setMusicMode('title');
+    showRunSummary(false);
+  },
+});
+
+engine.startLoop();
+
+function startNewRun(): void {
+  audio.unlock();
+  audio.sfxUi(true);
+  inRun = true;
+  runSeed = (Date.now() ^ Math.floor(Math.random() * 1e6)) >>> 0;
+  pathIndex = 0;
+  runTraces = 0;
+  runDrops = 0;
+  runBuild = createInitialRunBuild(meta);
+  meta.runsPlayed += 1;
+  saveMetaSave(meta);
+  refreshTitleTraces();
+
+  titleOverlay.classList.add('hidden');
+  modalOverlay.classList.add('hidden');
+  hudTop.classList.remove('hidden');
+  hudBottom.classList.remove('hidden');
+  syncTouchUI();
+
+  const mods = computeCombatModifiers(runBuild, meta);
+  engine.initRun(mods);
+  renderLoadoutPips();
+
+  // Brief intro log on first run, otherwise jump straight into Chamber 1!
+  if (meta.runsPlayed === 1) {
+    engine.setPaused(true);
+    audio.setMusicMode('entity');
+    // Load chamber backdrop immediately so the live arena renders behind dialogue!
+    const first = CHAPTER_1_PATH[0];
+    engine.loadChamber(0, runSeed, false, first.waves ?? 2, mods);
+    engine.setPaused(true);
+    openDialogueModal(buildIntroLog(), (choice) => {
+      applyDialogueChoice(choice);
+      audio.setMusicMode('combat');
+      engine.setPaused(false);
+    });
+  } else {
+    enterCurrentChamber();
+  }
+}
+
+function advancePath(): void {
+  pathIndex++;
+  if (pathIndex >= CHAPTER_1_PATH.length) {
+    showRunSummary(true);
+    return;
+  }
+  enterCurrentChamber();
+}
+
+function enterCurrentChamber(): void {
+  const node = CHAPTER_1_PATH[pathIndex];
+  const mods = computeCombatModifiers(runBuild, meta);
+
+  if (node.type === 'mantis' || node.type === 'elf') {
+    engine.setPaused(true);
+    audio.setMusicMode('entity');
+    const enc =
+      node.type === 'mantis'
+        ? buildMantisEncounter()
+        : buildMachineElfEncounter(Math.random() < 0.45);
+    openDialogueModal(enc, (choice) => {
+      applyDialogueChoice(choice);
+      advancePath();
+    });
+    return;
+  }
+
+  const isBoss = node.type === 'boss';
+  audio.setMusicMode(isBoss ? 'boss' : 'combat');
+  engine.loadChamber(pathIndex, runSeed, isBoss, node.waves ?? 2, mods);
+}
+
+function applyDialogueChoice(choice: DialogueChoice): void {
+  runBuild.alignment += choice.alignmentDelta;
+  if (choice.grantBoonId) {
+    grantBoon(runBuild, choice.grantBoonId);
+    renderLoadoutPips();
+    engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+  }
+  if (choice.healHp) {
+    engine.healPlayer(choice.healHp);
+  }
+  if (choice.grantTraces) {
+    runTraces += choice.grantTraces;
+    meta.traces += choice.grantTraces;
+    saveMetaSave(meta);
+    refreshTitleTraces();
+  }
+}
+
+function showRunSummary(victory: boolean): void {
+  inRun = false;
+  engine.setPaused(true);
+  const boonCount = Object.values(runBuild.boons).reduce((a, b) => a + b, 0);
+  const lean =
+    runBuild.alignment < 0
+      ? 'NEUROCHEMISTRY (LUCID)'
+      : runBuild.alignment > 0
+      ? 'EXTRADIMENSIONAL (CONTACT)'
+      : 'BALANCED THRESHOLD';
+
+  modalOverlay.innerHTML = `
+    <div class="zine-modal">
+      <div class="zm-head">
+        <div class="zm-title">${victory ? 'CHAPTER I CLEARED · THE DEFAULT MODE SHATTERED' : 'SIGNAL LOST · RETURNED TO THRESHOLD'}</div>
+      </div>
+      <p style="font-size:13px;line-height:1.5;font-weight:700;margin-bottom:8px;">
+        ${
+          victory
+            ? 'The monolithic guardian fractures into prism glass. Beyond the observation slit, Chapter II: The Chrysanthemum hums in waiting.'
+            : 'Your consciousness snaps back to baseline—but every Resonance Trace you harvested stays permanently etched into the Threshold Sanctuary.'
+        }
+      </p>
+      <div class="zm-stats">
+        <div class="zm-stat"><small>TRACES BANKED</small><b>+${runTraces} (◈ ${meta.traces})</b></div>
+        <div class="zm-stat"><small>REALITY DROPS</small><b>${runDrops}</b></div>
+        <div class="zm-stat"><small>BOON RANKS</small><b>${boonCount}</b></div>
+        <div class="zm-stat"><small>THESIS LEAN</small><b style="font-size:13px">${lean}</b></div>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
+        <button class="zine-btn accent big" id="sum-sanctuary">SPEND TRACES (SANCTUARY)</button>
+        <button class="zine-btn primary big" id="sum-retry">NEW RUN</button>
+        <button class="zine-btn big" id="sum-title">TITLE</button>
+      </div>
+    </div>
+  `;
+  modalOverlay.classList.remove('hidden');
+
+  document.getElementById('sum-sanctuary')!.addEventListener('click', () => {
+    audio.sfxUi(true);
+    modalOverlay.classList.add('hidden');
+    openSanctuaryModal({
+      meta,
+      onUpdate: (updated) => {
+        meta = updated;
+        refreshTitleTraces();
+      },
+      onClose: () => showRunSummary(victory),
+    });
+  });
+  document.getElementById('sum-retry')!.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    startNewRun();
+  });
+  document.getElementById('sum-title')!.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    hudTop.classList.add('hidden');
+    hudBottom.classList.add('hidden');
+    bossBar.classList.add('hidden');
+    touchLayer.classList.add('hidden');
+    titleOverlay.classList.remove('hidden');
   });
 }
 
-async function boot() {
-  const [diffImg, emiImg] = await Promise.all([loadImg(diffUrl), loadImg(emiUrl)]);
-  const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-  const pipe = new WebGLPixelPipeline(canvas);
-
-  let screen: GameScreen = 'title';
-  let chamberIdx = 0;
-  let alignment = 0; // <0 Chemistry/Skeptic, >0 Contact/DMT
-  let touchMode = ('ontouchstart' in window || navigator.maxTouchPoints > 0) && window.innerWidth <= 1180;
-
-  // 19-Hex Lattice State (starts with 2 wired starter hexes + 1 in satchel so build-crafting shines immediately!)
-  const board: (string | null)[] = LATTICE_SLOTS.map(() => null);
-  let satchel: string[] = [];
-
-  function resetRunState() {
-    chamberIdx = 0;
-    alignment = 0;
-    for (let i = 0; i < board.length; i++) board[i] = null;
-    // Wire starter Kinetic Blade Wave next to SLASH port (q=0, r=-2) & Prism Splitter next to CAST port (q=2, r=0)
-    const slashNb = LATTICE_SLOTS.find(s => s.q === 0 && s.r === -2);
-    const castNb = LATTICE_SLOTS.find(s => s.q === 2 && s.r === 0);
-    if (slashNb) board[slashNb.idx] = 'blade_wave';
-    if (castNb) board[castNb.idx] = 'prism_split';
-    satchel = ['ht2a_amp', 'void_clone'];
-  }
-  resetRunState();
-
-  const dialogue = new DialogueModal(document.getElementById('dialogue-overlay')!, portraitUrl);
-
-  const engine = new CombatEngine(diffImg, emiImg, compileLattice(board), {
-    onChamberCleared: () => {
-      if (chamberIdx === CHAPTER_1_PATH.length - 1) {
-        setTimeout(() => showEndScreen(true), 950);
-      } else {
-        setTimeout(() => openHexDraft(), 550);
-      }
-    },
-    onPlayerDefeated: () => {
-      showEndScreen(false);
-    },
-    onEnterPortal: () => {
-      advanceChamber();
-    }
+function showChaptersModal(): void {
+  const wasPaused = inRun;
+  if (inRun) engine.setPaused(true);
+  modalOverlay.innerHTML = `
+    <div class="zine-modal">
+      <div class="zm-head">
+        <div class="zm-title">BETWEEN · 4-CHAPTER JOURNEY</div>
+        <button class="zine-btn" id="close-ch-modal">CLOSE</button>
+      </div>
+      <div class="zm-grid">
+        ${CHAPTERS.map(
+          (c) => `
+          <div class="zm-card ${c.implemented ? 'active' : 'locked'}">
+            <div style="font-weight:900;font-size:10px;letter-spacing:1.2px;color:#ff168a;">CHAPTER ${c.roman} · ${c.realm}</div>
+            <div style="font-weight:900;font-size:15px;margin:2px 0;">${c.name}</div>
+            <p style="margin-bottom:6px;">${c.desc}</p>
+            <div style="font-weight:900;font-size:10.5px;">GUARDIAN: ${c.bossName} ${
+              c.implemented ? '· [PLAYABLE NOW]' : '· [COMING NEXT]'
+            }</div>
+          </div>`
+        ).join('')}
+      </div>
+    </div>
+  `;
+  modalOverlay.classList.remove('hidden');
+  document.getElementById('close-ch-modal')!.addEventListener('click', () => {
+    audio.sfxUi(false);
+    modalOverlay.classList.add('hidden');
+    if (wasPaused && inRun) engine.setPaused(false);
   });
+}
 
-  // Start background live temple scene right behind Title Screen!
-  engine.startChamber(0, false, 1);
+function showBuildInspectorModal(): void {
+  if (!inRun) return;
+  engine.setPaused(true);
+  const entries = Object.entries(runBuild.boons);
+  modalOverlay.innerHTML = `
+    <div class="zine-modal">
+      <div class="zm-head">
+        <div class="zm-title">ACTIVE RUN BOONS (${entries.length}) · REROLLS: ${runBuild.rerollsLeft}</div>
+        <button class="zine-btn" id="close-boon-list">RESUME</button>
+      </div>
+      ${
+        entries.length === 0
+          ? `<p style="font-size:13px;font-weight:700;padding:12px 0;">No Boons drafted yet. Clear this chamber or speak with an Entity to draft your first Boon!</p>`
+          : `<div class="zm-grid">${entries
+              .map(([id, rank]) => {
+                const b = getBoonById(id);
+                if (!b) return '';
+                return `<div class="zm-card">
+                  <div style="display:flex;justify-content:space-between;font-weight:900;font-size:10px;letter-spacing:1px;">
+                    <span style="color:#ff168a;">${b.slot.toUpperCase()}</span>
+                    <span>RANK ${rank}/${b.maxRank}</span>
+                  </div>
+                  <div style="font-weight:900;font-size:14px;margin:2px 0;">${b.name}</div>
+                  <div>${b.rankDetails[Math.min(rank - 1, 2)]}</div>
+                </div>`;
+              })
+              .join('')}</div>`
+      }
+    </div>
+  `;
+  modalOverlay.classList.remove('hidden');
+  document.getElementById('close-boon-list')!.addEventListener('click', () => {
+    audio.sfxUi(false);
+    modalOverlay.classList.add('hidden');
+    engine.setPaused(false);
+  });
+}
 
-  const workbenchEl = document.getElementById('workbench-overlay')!;
-  const workbench = new HexWorkbench(
-    workbenchEl,
-    board,
-    satchel,
-    () => engine.setCompiledChains(compileLattice(board)),
-    () => closeOverlays()
-  );
+// Button event bindings
+btnStart.addEventListener('click', startNewRun);
 
-  // =========================================================================
-  // INPUT HANDLING (Desktop WASD+Mouse + Android Landscape Virtual Stick)
-  // =========================================================================
-  const keys = new Set<string>();
-  const input: InputState = {
-    moveX: 0, moveY: 0,
-    aimX: 240, aimY: 135,
-    usingTouchAim: false,
-    slashQueued: false,
-    castQueued: false,
-    dashQueued: false,
-    slowMoHeld: false,
-    breakthroughQueued: false
+btnTitleSanctuary.addEventListener('click', () => {
+  audio.unlock();
+  audio.sfxUi(true);
+  openSanctuaryModal({
+    meta,
+    onUpdate: (updated) => {
+      meta = updated;
+      refreshTitleTraces();
+    },
+    onClose: () => {},
+  });
+});
+
+btnTitleChapters.addEventListener('click', () => {
+  audio.unlock();
+  audio.sfxUi(true);
+  showChaptersModal();
+});
+
+btnBuild.addEventListener('click', () => {
+  audio.sfxUi(true);
+  showBuildInspectorModal();
+});
+
+btnChapters.addEventListener('click', () => {
+  audio.sfxUi(true);
+  showChaptersModal();
+});
+
+function syncTouchUI(): void {
+  touchLayer.classList.toggle('hidden', !touchEnabled || !inRun);
+  document.body.classList.toggle('touch-active', touchEnabled);
+}
+
+btnTouch.addEventListener('click', () => {
+  touchEnabled = !touchEnabled;
+  syncTouchUI();
+  audio.sfxUi(true);
+});
+
+btnVoice.addEventListener('click', () => {
+  const mode = audio.cycleVoiceMode();
+  btnVoice.textContent = `AUDIO: ${mode.toUpperCase()}`;
+  audio.sfxUi(true);
+});
+
+btnMute.addEventListener('click', () => {
+  audio.unlock();
+  const m = audio.toggleMute();
+  btnMute.textContent = m ? '✕' : '♪';
+});
+
+hudFlipChip.addEventListener('click', () => {
+  engine.triggerFlip();
+});
+
+// Touch Controls Wiring (Twin-input virtual stick + Hold-to-attack Slash/Cast + Flip/Dash)
+const stickZone = document.getElementById('stick-zone')!;
+const stickKnob = document.getElementById('stick-knob')!;
+let stickPointerId: number | null = null;
+
+function handleStick(clientX: number, clientY: number): void {
+  const rect = stickZone.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  const maxR = rect.width * 0.38;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxR) {
+    dx = (dx / dist) * maxR;
+    dy = (dy / dist) * maxR;
+  }
+  stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  engine.setTouchMove(dx / maxR, dy / maxR);
+}
+
+stickZone.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  audio.unlock();
+  stickPointerId = e.pointerId;
+  stickZone.setPointerCapture(e.pointerId);
+  handleStick(e.clientX, e.clientY);
+});
+stickZone.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stickPointerId) return;
+  handleStick(e.clientX, e.clientY);
+});
+const resetStick = (e: PointerEvent) => {
+  if (e.pointerId !== stickPointerId) return;
+  stickPointerId = null;
+  stickKnob.style.transform = 'translate(0px, 0px)';
+  engine.setTouchMove(0, 0);
+};
+stickZone.addEventListener('pointerup', resetStick);
+stickZone.addEventListener('pointercancel', resetStick);
+
+function bindHoldButton(id: string, fn: () => void, intervalMs = 110): void {
+  const el = document.getElementById(id)!;
+  let timer: number | null = null;
+  const stop = () => {
+    if (timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
+    }
+    el.classList.remove('pressed');
   };
-
-  window.addEventListener('keydown', e => {
-    const k = e.key.toLowerCase();
-    if (k === 'tab') {
-      e.preventDefault();
-      if (screen === 'play') openWorkbench();
-      else if (screen === 'workbench') closeOverlays();
-      return;
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    el.classList.add('pressed');
+    fn();
+    if (intervalMs > 0) {
+      stop();
+      el.classList.add('pressed');
+      timer = window.setInterval(fn, intervalMs);
     }
-    if (k === 'escape' && (screen === 'workbench' || screen === 'map')) {
-      closeOverlays();
-      return;
-    }
-    keys.add(k);
-    if (screen !== 'play') return;
-    if (k === ' ' || k === 'shift') { e.preventDefault(); input.dashQueued = true; }
-    if (k === 'j') input.slashQueued = true;
-    if (k === 'k') input.castQueued = true;
-    if (k === 'e') input.breakthroughQueued = true;
   });
-
-  window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
-
-  canvas.addEventListener('mousemove', e => {
-    const r = canvas.getBoundingClientRect();
-    input.usingTouchAim = false;
-    input.aimX = ((e.clientX - r.left) / r.width) * 480;
-    input.aimY = ((e.clientY - r.top) / r.height) * 270;
-  });
-
-  canvas.addEventListener('mousedown', e => {
-    SFX.unlock();
-    if (screen !== 'play') return;
-    if (e.button === 0) input.slashQueued = true;
-    else if (e.button === 2) input.castQueued = true;
-  });
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-
-  // Touch Virtual Stick + Buttons
-  const touchLayer = document.getElementById('touch-layer')!;
-  const stickZone = document.getElementById('stick-zone')!;
-  const stickKnob = document.getElementById('stick-knob')!;
-  let stickId: number | null = null;
-  let touchMoveX = 0, touchMoveY = 0;
-
-  function syncTouchUI() {
-    touchLayer.classList.toggle('hidden', !touchMode || screen !== 'play');
-    document.getElementById('hud-tip')!.classList.toggle('hidden', touchMode || screen !== 'play');
-  }
-
-  stickZone.addEventListener('pointerdown', e => {
-    SFX.unlock();
-    stickId = e.pointerId;
-    stickZone.setPointerCapture(e.pointerId);
-    updateStick(e);
-  });
-  stickZone.addEventListener('pointermove', e => { if (e.pointerId === stickId) updateStick(e); });
-  stickZone.addEventListener('pointerup', e => {
-    if (e.pointerId !== stickId) return;
-    stickId = null; touchMoveX = 0; touchMoveY = 0;
-    stickKnob.style.transform = 'translate(0px, 0px)';
-  });
-  function updateStick(e: PointerEvent) {
-    const r = stickZone.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2);
-    const dy = e.clientY - (r.top + r.height / 2);
-    const dist = Math.hypot(dx, dy);
-    const maxR = 38;
-    const clamped = Math.min(maxR, dist);
-    const ang = Math.atan2(dy, dx);
-    touchMoveX = dist > 5 ? (Math.cos(ang) * clamped) / maxR : 0;
-    touchMoveY = dist > 5 ? (Math.sin(ang) * clamped) / maxR : 0;
-    stickKnob.style.transform = `translate(${Math.cos(ang) * clamped}px, ${Math.sin(ang) * clamped}px)`;
-    if (dist > 8) {
-      input.usingTouchAim = true;
-      input.aimX = Math.cos(ang);
-      input.aimY = Math.sin(ang);
-    }
-  }
-
-  function aimAtNearestEnemyIfTouch() {
-    if (!touchMode || engine.enemies.length === 0) return;
-    let best = engine.enemies[0];
-    let bestD = Infinity;
-    for (const e of engine.enemies) {
-      const d = Math.hypot(e.x - engine.player.x, e.y - engine.player.y);
-      if (d < bestD) { bestD = d; best = e; }
-    }
-    if (best && bestD < 260) {
-      input.usingTouchAim = true;
-      input.aimX = best.x - engine.player.x;
-      input.aimY = best.y - engine.player.y;
-    }
-  }
-
-  canvas.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch' || screen !== 'play') return;
-    SFX.unlock();
-    const r = canvas.getBoundingClientRect();
-    const sx = ((e.clientX - r.left) / r.width) * 480;
-    const sy = ((e.clientY - r.top) / r.height) * 270;
-    input.usingTouchAim = true;
-    input.aimX = (sx + engine.camX) - engine.player.x;
-    input.aimY = (sy + engine.camY) - engine.player.y;
-  });
-
-  document.getElementById('t-slash')!.addEventListener('pointerdown', e => {
-    e.preventDefault(); SFX.unlock();
-    if (Math.hypot(touchMoveX, touchMoveY) < 0.2) aimAtNearestEnemyIfTouch();
-    input.slashQueued = true;
-  });
-  document.getElementById('t-cast')!.addEventListener('pointerdown', e => {
-    e.preventDefault(); SFX.unlock();
-    aimAtNearestEnemyIfTouch();
-    input.castQueued = true;
-  });
-  document.getElementById('t-dash')!.addEventListener('pointerdown', e => {
-    e.preventDefault(); SFX.unlock(); input.dashQueued = true;
-  });
-  const tEye = document.getElementById('t-eye')!;
-  tEye.addEventListener('pointerdown', e => {
-    e.preventDefault(); SFX.unlock();
-    if (engine.player.resonance >= 100) input.breakthroughQueued = true;
-    else input.slowMoHeld = true;
-  });
-  tEye.addEventListener('pointerup', () => { input.slowMoHeld = false; });
-  tEye.addEventListener('pointercancel', () => { input.slowMoHeld = false; });
-
-  // =========================================================================
-  // SCREEN & PROGRESSION FLOW
-  // =========================================================================
-  const modalEl = document.getElementById('modal-overlay')!;
-
-  function closeOverlays() {
-    workbenchEl.classList.add('hidden');
-    modalEl.classList.add('hidden');
-    document.getElementById('title-overlay')!.classList.add('hidden');
-    screen = 'play';
-    syncTouchUI();
-  }
-
-  function openWorkbench() {
-    screen = 'workbench';
-    workbench.sync(board, satchel);
-    workbenchEl.classList.remove('hidden');
-    syncTouchUI();
-  }
-
-  function openHexDraft() {
-    screen = 'draft';
-    const allIds = Object.keys(HEX_CATALOG);
-    const picks: string[] = [];
-    const shuffled = allIds.slice().sort(() => Math.random() - 0.5);
-    for (const id of shuffled) {
-      if (picks.length < 3) picks.push(id);
-    }
-
-    modalEl.innerHTML = `
-      <div class="draft-shell">
-        <div class="wb-kicker">CHAMBER CLEARED · SYNTHESIZE A NEW HEX</div>
-        <div class="wb-title">CHOOSE 1 HEX FOR YOUR 19-HEX LATTICE</div>
-        <div class="draft-grid">
-          ${picks.map(id => {
-            const d = HEX_CATALOG[id];
-            return `<button class="draft-card" data-pick="${id}" style="border-color:${d.color}">
-              <div class="dc-glyph" style="color:${d.color}">${d.glyph}</div>
-              <div class="dc-name">${d.name}</div>
-              <div class="dc-cat">${d.category.toUpperCase()}</div>
-              <div class="dc-desc">${d.desc}</div>
-            </button>`;
-          }).join('')}
-        </div>
-      </div>
-    `;
-    modalEl.classList.remove('hidden');
-    modalEl.querySelectorAll<HTMLElement>('[data-pick]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.pick!;
-        satchel.push(id);
-        SFX.hexClick(true);
-        modalEl.classList.add('hidden');
-        openWorkbench(); // Open Lattice right away so player can wire their new Hex!
-      });
-    });
-  }
-
-  function openChaptersModal(fromTitle = false) {
-    const prevScreen = screen;
-    screen = 'map';
-    const alignTxt = alignment <= -1 ? 'SKEPTIC (NEUROCHEMISTRY)' : (alignment >= 2 ? 'OPEN (EXTRADIMENSIONAL CONTACT)' : 'UNCERTAIN (ON THE THRESHOLD)');
-    modalEl.innerHTML = `
-      <div class="draft-shell" style="max-width:720px;">
-        <div class="wb-kicker">BETWEEN · 4-CHAPTER RUN STRUCTURE (~20 MIN TARGET)</div>
-        <div class="wb-title">ALIGNMENT: ${alignTxt}</div>
-        <div class="chap-grid">
-          ${CHAPTERS.map(ch => `
-            <div class="chap-card ${ch.implemented ? 'active' : 'locked'}">
-              <div class="cc-num">CHAPTER ${ch.roman} ${ch.implemented ? '· PLAYABLE' : '· MILESTONE 2'}</div>
-              <div class="cc-name">${ch.name}</div>
-              <div class="cc-desc" style="color:#58e8ff;margin-bottom:4px;">${ch.realm}</div>
-              <div class="cc-desc">${ch.desc}<br/><b style="color:#f0b84c">Boss: ${ch.bossName}</b></div>
-            </div>
-          `).join('')}
-        </div>
-        <div style="font-size:10.5px;color:#b4c2e6;">
-          Chapter I Progress: ${CHAPTER_1_PATH.map((n, i) => `<span style="color:${i === chamberIdx ? '#58e8ff' : (i < chamberIdx ? '#5effb0' : '#7280a6')};font-weight:800;">${i + 1}. ${n.title}</span>`).join('  ›  ')}
-        </div>
-        <div><button class="bw-btn primary" id="map-close">CLOSE</button></div>
-      </div>
-    `;
-    modalEl.classList.remove('hidden');
-    modalEl.querySelector('#map-close')?.addEventListener('click', () => {
-      modalEl.classList.add('hidden');
-      screen = fromTitle ? 'title' : prevScreen;
-      syncTouchUI();
-    });
-  }
-
-  function showEndScreen(won: boolean) {
-    screen = 'end';
-    const alignNote = alignment >= 2
-      ? 'You leaned into Contact. Behind the glass, the Mantis Observers marked your file: READY FOR CHAPTER II.'
-      : 'You clung to Neurochemistry—yet the Machine Elves’ humming Wormhole still sits warm in your satchel.';
-    modalEl.innerHTML = `
-      <div class="draft-shell" style="max-width:500px;">
-        <div class="wb-kicker">${won ? 'CHAPTER I CLEARED · VERTICAL SLICE COMPLETE' : 'SIGNAL SEVERED'}</div>
-        <div class="wb-title">${won ? 'THE DEFAULT MODE SHATTERED' : 'PULLED BACK TO WAKING'}</div>
-        <p class="title-sub">${won ? alignNote : 'Deflect crimson needles with your Prism Blade, slow time with [Q], and wire stronger Hex combos on your 19-Hex Lattice.'}</p>
-        <div style="display:flex;gap:10px;justify-content:center;margin-top:6px;">
-          <button class="bw-btn primary" id="end-retry">NEW CHAPTER I RUN</button>
-          <button class="bw-btn" id="end-map">VIEW 4 CHAPTERS</button>
-        </div>
-      </div>
-    `;
-    modalEl.classList.remove('hidden');
-    modalEl.querySelector('#end-retry')?.addEventListener('click', () => {
-      modalEl.classList.add('hidden');
-      startNewRun();
-    });
-    modalEl.querySelector('#end-map')?.addEventListener('click', () => openChaptersModal(false));
-  }
-
-  function enterChamber(idx: number) {
-    chamberIdx = idx;
-    const node = CHAPTER_1_PATH[idx];
-    document.getElementById('hud-chap')!.textContent = `CH. I · ROOM ${idx + 1}/${CHAPTER_1_PATH.length}`;
-    document.getElementById('hud-room')!.textContent = node.title;
-    engine.setCompiledChains(compileLattice(board));
-
-    if (node.type === 'mantis' || node.type === 'elf') {
-      engine.startChamber(idx, false, 0, node.type);
-      engine.chamberCleared = true;
-      engine.portalOpen = true;
-      SFX.setMusicMode('entity');
-      screen = 'dialogue';
-      syncTouchUI();
-      const enc = node.type === 'mantis' ? buildMantisEncounter() : buildMachineElfEncounter(Math.random() < 0.5);
-      dialogue.show(enc, choice => {
-        alignment += choice.alignmentDelta;
-        if (choice.grantHexId) satchel.push(choice.grantHexId);
-        if (choice.healHp) engine.player.hp = Math.min(engine.player.maxHp, engine.player.hp + choice.healHp);
-        if (choice.resonanceBoost) engine.player.resonance = Math.min(100, engine.player.resonance + choice.resonanceBoost);
-        openWorkbench();
-      });
-    } else {
-      engine.startChamber(idx, node.type === 'boss', node.waves ?? 2, 'none');
-      SFX.setMusicMode(node.type === 'boss' ? 'boss' : 'combat');
-      screen = 'play';
-      syncTouchUI();
-    }
-  }
-
-  function advanceChamber() {
-    if (chamberIdx + 1 < CHAPTER_1_PATH.length) {
-      enterChamber(chamberIdx + 1);
-    } else {
-      showEndScreen(true);
-    }
-  }
-
-  function startNewRun() {
-    SFX.unlock();
-    SFX.setMusicMode('explore');
-    resetRunState();
-    engine.player.hp = 100;
-    engine.player.resonance = 20;
-    engine.player.breakthroughTimer = 0;
-    engine.setCompiledChains(compileLattice(board));
-    document.getElementById('title-overlay')!.classList.add('hidden');
-    document.getElementById('hud-top')!.classList.remove('hidden');
-    enterChamber(0);
-    // Show brief atmospheric Threshold Log intro on first room!
-    SFX.setMusicMode('entity');
-    screen = 'dialogue';
-    syncTouchUI();
-    dialogue.show(buildIntroLog(), () => {
-      SFX.setMusicMode('combat');
-      screen = 'play';
-      syncTouchUI();
-    });
-  }
-
-  // Top buttons
-  document.getElementById('btn-start')!.addEventListener('click', startNewRun);
-  document.getElementById('btn-title-chapters')!.addEventListener('click', () => openChaptersModal(true));
-  document.getElementById('btn-lattice')!.addEventListener('click', () => {
-    SFX.unlock();
-    if (screen === 'play') openWorkbench();
-    else if (screen === 'workbench') closeOverlays();
-  });
-  document.getElementById('btn-map')!.addEventListener('click', () => openChaptersModal(false));
-  document.getElementById('btn-touch')!.addEventListener('click', () => { touchMode = !touchMode; syncTouchUI(); });
-  document.getElementById('btn-mute')!.addEventListener('click', () => {
-    const m = SFX.toggleMute();
-    document.getElementById('btn-mute')!.textContent = m ? '×' : '♪';
-  });
-
-  // =========================================================================
-  // MAIN 60FPS GAME LOOP
-  // =========================================================================
-  let lastTs = performance.now();
-  function frame(ts: number) {
-    const dt = Math.min(0.05, (ts - lastTs) / 1000);
-    lastTs = ts;
-
-    if (screen === 'play') {
-      const kx = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
-      const ky = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
-      input.moveX = Math.abs(touchMoveX) > 0.05 ? touchMoveX : kx;
-      input.moveY = Math.abs(touchMoveY) > 0.05 ? touchMoveY : ky;
-      if (!touchMode) input.slowMoHeld = keys.has('q') || keys.has('alt');
-
-      engine.update(dt, input, chamberIdx);
-      input.slashQueued = false;
-      input.castQueued = false;
-      input.dashQueued = false;
-      input.breakthroughQueued = false;
-
-      // Update HUD bars cleanly
-      const p = engine.player;
-      (document.getElementById('bar-hp') as HTMLElement).style.width = `${(p.hp / p.maxHp) * 100}%`;
-      document.getElementById('val-hp')!.textContent = `${Math.ceil(p.hp)}`;
-      (document.getElementById('bar-res') as HTMLElement).style.width = `${p.resonance}%`;
-      document.getElementById('val-res')!.textContent = p.breakthroughTimer > 0 ? 'VEIL!' : `${Math.floor(p.resonance)}%`;
-      (document.getElementById('bar-foc') as HTMLElement).style.width = `${p.focus}%`;
-      document.getElementById('val-foc')!.textContent = `${Math.floor(p.focus)}`;
-
-      const latBtn = document.getElementById('btn-lattice')!;
-      latBtn.classList.toggle('pulse', satchel.length > 0);
-      latBtn.textContent = satchel.length > 0 ? `LATTICE (${satchel.length} NEW)` : 'LATTICE [TAB]';
-
-      const boss = engine.enemies.find(e => e.kind === 'boss_default');
-      const bossWrap = document.getElementById('boss-bar')!;
-      if (boss) {
-        bossWrap.classList.remove('hidden');
-        (document.getElementById('boss-fill') as HTMLElement).style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
-      } else {
-        bossWrap.classList.add('hidden');
-      }
-    } else {
-      // Gentle living cosmic ambiance while Title / Workbench / Dialogue is open!
-      engine.time += dt;
-    }
-
-    engine.render(pipe, screen === 'play' && input.slowMoHeld);
-    requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('pointerleave', stop);
 }
 
-boot();
+bindHoldButton('t-flip', () => engine.triggerFlip(), 0);
+bindHoldButton('t-slash', () => engine.triggerSlash(), 110);
+bindHoldButton('t-cast', () => engine.triggerCast(), 140);
+bindHoldButton('t-dash', () => engine.triggerDash(), 0);
+syncTouchUI();
+
+// Expose debug/inspection hooks on window for automated Playwright verification
+(window as unknown as Record<string, unknown>).__BETWEEN__ = {
+  flip: () => engine.triggerFlip(),
+  openBoonDemo: () =>
+    openBoonModal({
+      build: runBuild,
+      title: 'CHAMBER CLEARED · SELECT A BOON',
+      subtitle: 'CHOOSE ONE UPGRADE FOR THIS RUN',
+      onPick: (b) => {
+        grantBoon(runBuild, b.id);
+        renderLoadoutPips();
+      },
+    }),
+  openMantisDemo: () => openDialogueModal(buildMantisEncounter(), () => {}),
+  openElfDemo: () => openDialogueModal(buildMachineElfEncounter(false), () => {}),
+  openSanctuaryDemo: () =>
+    openSanctuaryModal({
+      meta,
+      onUpdate: (u) => {
+        meta = u;
+        refreshTitleTraces();
+      },
+      onClose: () => {},
+    }),
+  loadArchetype: (idx: number, isBoss = false) => {
+    engine.loadChamber(idx, 4242, isBoss, 2, computeCombatModifiers(runBuild, meta));
+  },
+};
+
+refreshTitleTraces();

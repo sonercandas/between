@@ -1,0 +1,858 @@
+/* ============================================================================
+ * BETWEEN — Option-A Graphic-Novel Zine Progression Overlays
+ * Boon Draft (#boon-overlay) & Threshold Sanctuary (#sanctuary-overlay)
+ * ========================================================================== */
+
+.prog-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px;
+  overflow: hidden;
+  background-color: rgba(11, 11, 16, 0.84);
+  background-image:
+    radial-gradient(rgba(0, 229, 255, 0.16) 1.35px, transparent 1.35px),
+    radial-gradient(rgba(255, 22, 138, 0.14) 1.35px, transparent 1.35px);
+  background-size: 14px 14px;
+  background-position: 0 0, 7px 7px;
+  backdrop-filter: blur(4px);
+}
+
+.prog-shell {
+  width: min(880px, 100%);
+  max-height: 100%;
+  background-color: #f6f0e2;
+  background-image: radial-gradient(rgba(11, 11, 16, 0.085) 1.1px, transparent 1.1px);
+  background-size: 10px 10px;
+  color: #0b0b10;
+  border: 4px solid #0b0b10;
+  box-shadow: 7px 7px 0 #0b0b10;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+/* HEADER BAR */
+.prog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  padding-bottom: 8px;
+  border-bottom: 3px solid #0b0b10;
+}
+
+.prog-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.prog-kicker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.prog-slanted-badge {
+  display: inline-block;
+  background: #0b0b10;
+  color: #c6ff00;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 4px 12px;
+  border: 3px solid #0b0b10;
+  box-shadow: 4px 4px 0 #ff168a;
+  transform: skewX(-6deg);
+  line-height: 1.1;
+}
+
+.prog-slanted-badge.sanc-badge {
+  color: #00e5ff;
+  box-shadow: 4px 4px 0 #c6ff00;
+}
+
+.prog-align-pill,
+.prog-sub-pill {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  padding: 3px 8px;
+  border: 2.5px solid #0b0b10;
+  background: #ffffff;
+  color: #0b0b10;
+  transform: skewX(-6deg);
+  box-shadow: 2px 2px 0 #0b0b10;
+  white-space: nowrap;
+}
+
+.prog-align-pill.align-lucid {
+  background: #00e5ff;
+  color: #0b0b10;
+}
+
+.prog-align-pill.align-hyper {
+  background: #ff168a;
+  color: #fffaf2;
+}
+
+.prog-align-pill.align-neutral {
+  background: #c6ff00;
+  color: #0b0b10;
+}
+
+.prog-subtitle {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #1c1d28;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prog-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ZINE BUTTONS */
+.prog-btn {
+  appearance: none;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #0b0b10;
+  background: #ffffff;
+  border: 3px solid #0b0b10;
+  box-shadow: 4px 4px 0 #0b0b10;
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transform: skewX(-6deg);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.1s ease;
+}
+
+.prog-btn:hover:not(:disabled) {
+  transform: skewX(-6deg) translate(-1px, -1px);
+  box-shadow: 5px 5px 0 #0b0b10;
+}
+
+.prog-btn:active:not(:disabled) {
+  transform: skewX(-6deg) translate(2px, 2px);
+  box-shadow: 2px 2px 0 #0b0b10;
+}
+
+.prog-btn:disabled {
+  cursor: not-allowed;
+}
+
+.prog-btn-reroll {
+  background: #c6ff00;
+  color: #0b0b10;
+}
+
+.prog-btn-reroll:hover:not(:disabled) {
+  background: #d9ff4d;
+}
+
+.prog-btn-close {
+  background: #ff168a;
+  color: #fffdf8;
+}
+
+.prog-btn-primary {
+  background: #00e5ff;
+  color: #0b0b10;
+}
+
+/* ============================================================================
+ * BOON DRAFT CARDS
+ * ========================================================================== */
+.boon-shell {
+  width: min(880px, 100%);
+}
+
+.boon-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.boon-card {
+  appearance: none;
+  text-align: left;
+  font-family: inherit;
+  color: #0b0b10;
+  background-color: #fffaf0;
+  background-image: radial-gradient(rgba(11, 11, 16, 0.055) 1px, transparent 1px);
+  background-size: 8px 8px;
+  border: 3.5px solid #0b0b10;
+  box-shadow: 5px 5px 0 #0b0b10;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+  overflow: hidden;
+  min-height: 0;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.12s ease;
+}
+
+.boon-card:hover,
+.boon-card:focus-visible {
+  outline: none;
+  transform: translate(-2px, -3px);
+  box-shadow: 8px 8px 0 #0b0b10;
+  background-color: #ffffff;
+}
+
+.boon-card:active {
+  transform: translate(2px, 2px);
+  box-shadow: 3px 3px 0 #0b0b10;
+}
+
+/* Patron Color Banner */
+.boon-patron-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 3px solid #0b0b10;
+  background: var(--patron-accent, #00e5ff);
+  background-image: radial-gradient(rgba(11, 11, 16, 0.14) 1.2px, transparent 1.2px);
+  background-size: 7px 7px;
+  flex-shrink: 0;
+}
+
+.boon-card.patron-log .boon-patron-banner {
+  background-color: #00e5ff;
+  color: #0b0b10;
+}
+
+.boon-card.patron-mantis .boon-patron-banner {
+  background-color: #34f5a8;
+  color: #0b0b10;
+}
+
+.boon-card.patron-elf .boon-patron-banner {
+  background-color: #ff168a;
+  color: #fffaf2;
+}
+
+.boon-patron-name {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.boon-slot-pill {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border: 2.5px solid #0b0b10;
+  background: #fffaf0;
+  color: #0b0b10;
+  box-shadow: 2px 2px 0 #0b0b10;
+  transform: skewX(-6deg);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.boon-slot-pill.slot-slash { background: #ffd447; }
+.boon-slot-pill.slot-cast { background: #00e5ff; }
+.boon-slot-pill.slot-dash { background: #c6ff00; }
+.boon-slot-pill.slot-flip { background: #ff168a; color: #fffaf2; }
+.boon-slot-pill.slot-passive { background: #e8fff6; }
+
+/* Card Body */
+.boon-card-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 11px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.boon-name-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.boon-name {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  color: #0b0b10;
+}
+
+.boon-rank-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.boon-rank-badge {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  background: #0b0b10;
+  color: #c6ff00;
+  transform: skewX(-6deg);
+}
+
+.boon-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.boon-pip {
+  width: 11px;
+  height: 11px;
+  border: 2.5px solid #0b0b10;
+  background: #e3dccb;
+  transform: skewX(-6deg);
+}
+
+.boon-pip.is-filled {
+  background: #0b0b10;
+}
+
+.boon-pip.is-next {
+  background: var(--boon-accent, #00e5ff);
+  box-shadow: 1.5px 1.5px 0 #0b0b10;
+}
+
+.boon-summary {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.32;
+  color: #171822;
+}
+
+.boon-next-effect {
+  margin-top: auto;
+  background: #ffffff;
+  border: 2.5px solid #0b0b10;
+  box-shadow: 3px 3px 0 #0b0b10;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.boon-next-lbl {
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #ff168a;
+}
+
+.boon-next-txt {
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #0b0b10;
+}
+
+/* Card Footer */
+.boon-card-foot {
+  padding: 6px 11px;
+  border-top: 3px solid #0b0b10;
+  background: #0b0b10;
+  color: #fffaf0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.boon-card:hover .boon-card-foot {
+  background: #c6ff00;
+  color: #0b0b10;
+}
+
+.boon-cta {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.boon-empty-panel {
+  grid-column: 1 / -1;
+  background: #fffaf0;
+  border: 3.5px solid #0b0b10;
+  box-shadow: 5px 5px 0 #0b0b10;
+  padding: 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.boon-empty-title {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.boon-empty-copy {
+  font-size: 12px;
+  font-weight: 700;
+  max-width: 440px;
+}
+
+/* ============================================================================
+ * THRESHOLD SANCTUARY (BETWEEN-RUN META PROGRESSION)
+ * ========================================================================== */
+.sanc-shell {
+  width: min(860px, 100%);
+  gap: 8px;
+}
+
+.sanc-traces-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #0b0b10;
+  color: #c6ff00;
+  border: 3px solid #0b0b10;
+  box-shadow: 4px 4px 0 #00e5ff;
+  padding: 4px 11px;
+  transform: skewX(-6deg);
+}
+
+.sanc-traces-lbl {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #fffaf0;
+}
+
+.sanc-traces-val {
+  font-size: 15px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #c6ff00;
+}
+
+.sanc-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sanc-stat {
+  background: #ffffff;
+  border: 2.5px solid #0b0b10;
+  box-shadow: 3px 3px 0 #0b0b10;
+  padding: 4px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sanc-stat span {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #2f3242;
+}
+
+.sanc-stat b {
+  font-size: 13px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #0b0b10;
+}
+
+.sanc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  flex: 1;
+  min-height: 0;
+  align-content: start;
+}
+
+.sanc-card {
+  position: relative;
+  background: #fffaf0;
+  border: 3px solid #0b0b10;
+  box-shadow: 5px 5px 0 #0b0b10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px 9px 15px;
+  overflow: hidden;
+}
+
+.sanc-card-wide {
+  grid-column: 1 / -1;
+}
+
+.sanc-card-accent {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  background: var(--up-accent, #00e5ff);
+  border-right: 2.5px solid #0b0b10;
+}
+
+.sanc-card.is-maxed {
+  background: #eefbe6;
+}
+
+.sanc-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sanc-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sanc-card-name {
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #0b0b10;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sanc-rank-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sanc-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sanc-pip {
+  width: 9px;
+  height: 9px;
+  border: 2px solid #0b0b10;
+  background: #e1d9c6;
+  transform: skewX(-6deg);
+}
+
+.sanc-pip.is-filled {
+  background: #0b0b10;
+}
+
+.sanc-pip.is-next {
+  background: var(--up-accent, #00e5ff);
+}
+
+.sanc-rank-num {
+  font-size: 9.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #0b0b10;
+}
+
+.sanc-card-desc {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #1f2130;
+}
+
+.sanc-card-act {
+  flex-shrink: 0;
+}
+
+.sanc-up-btn {
+  min-width: 112px;
+  padding: 6px 10px;
+  font-size: 10px;
+  text-align: center;
+}
+
+.sanc-up-btn.can-afford {
+  background: #c6ff00;
+  color: #0b0b10;
+}
+
+.sanc-up-btn.can-afford:hover {
+  background: #00e5ff;
+}
+
+.sanc-up-btn.is-locked {
+  background: #ded6c4;
+  color: #4f5266;
+  box-shadow: 2px 2px 0 #0b0b10;
+}
+
+.sanc-up-btn.is-maxed {
+  background: #0b0b10;
+  color: #34f5a8;
+  box-shadow: 2px 2px 0 #34f5a8;
+}
+
+/* ============================================================================
+ * MOBILE LANDSCAPE COMPACT FIT (844x390 / #viewport 693x390)
+ * Zero vertical overflow at <= 440px viewport height
+ * ========================================================================== */
+@media (max-height: 440px), (max-width: 760px) {
+  .prog-overlay {
+    padding: 6px 8px;
+  }
+
+  .prog-shell {
+    padding: 7px 10px;
+    gap: 6px;
+    border-width: 3px;
+    box-shadow: 5px 5px 0 #0b0b10;
+  }
+
+  .prog-header {
+    padding-bottom: 5px;
+    border-bottom-width: 2.5px;
+    gap: 6px;
+  }
+
+  .prog-title-group {
+    gap: 2px;
+  }
+
+  .prog-slanted-badge {
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-width: 2.5px;
+    box-shadow: 3px 3px 0 #ff168a;
+  }
+
+  .prog-slanted-badge.sanc-badge {
+    box-shadow: 3px 3px 0 #c6ff00;
+  }
+
+  .prog-align-pill,
+  .prog-sub-pill {
+    font-size: 8px;
+    padding: 2px 6px;
+    border-width: 2px;
+  }
+
+  .prog-subtitle {
+    font-size: 9px;
+  }
+
+  .prog-btn {
+    font-size: 9.5px;
+    padding: 4px 8px;
+    border-width: 2.5px;
+    box-shadow: 3px 3px 0 #0b0b10;
+  }
+
+  /* Compact Boon Cards */
+  .boon-grid {
+    gap: 8px;
+  }
+
+  .boon-card {
+    border-width: 3px;
+    box-shadow: 4px 4px 0 #0b0b10;
+  }
+
+  .boon-patron-banner {
+    padding: 4px 7px;
+    border-bottom-width: 2.5px;
+  }
+
+  .boon-patron-name {
+    font-size: 8px;
+    letter-spacing: 0.08em;
+  }
+
+  .boon-slot-pill {
+    font-size: 7.5px;
+    padding: 1px 5px;
+    border-width: 2px;
+  }
+
+  .boon-card-body {
+    padding: 6px 8px 5px;
+    gap: 4px;
+  }
+
+  .boon-name {
+    font-size: 12px;
+  }
+
+  .boon-rank-badge {
+    font-size: 8px;
+    padding: 1px 5px;
+  }
+
+  .boon-pip {
+    width: 8px;
+    height: 8px;
+    border-width: 2px;
+  }
+
+  .boon-summary {
+    font-size: 9.5px;
+    line-height: 1.22;
+  }
+
+  .boon-next-effect {
+    padding: 4px 6px;
+    border-width: 2px;
+    box-shadow: 2px 2px 0 #0b0b10;
+    gap: 1px;
+  }
+
+  .boon-next-lbl {
+    font-size: 7.5px;
+  }
+
+  .boon-next-txt {
+    font-size: 9px;
+    line-height: 1.18;
+  }
+
+  .boon-card-foot {
+    padding: 4px 8px;
+    border-top-width: 2.5px;
+  }
+
+  .boon-cta {
+    font-size: 8.5px;
+  }
+
+  /* Compact Sanctuary */
+  .sanc-shell {
+    gap: 5px;
+  }
+
+  .sanc-traces-pill {
+    padding: 2px 8px;
+    border-width: 2.5px;
+    box-shadow: 3px 3px 0 #00e5ff;
+  }
+
+  .sanc-traces-lbl {
+    font-size: 7.5px;
+  }
+
+  .sanc-traces-val {
+    font-size: 12px;
+  }
+
+  .sanc-stats-strip {
+    gap: 6px;
+  }
+
+  .sanc-stat {
+    padding: 2px 7px;
+    border-width: 2px;
+    box-shadow: 2px 2px 0 #0b0b10;
+  }
+
+  .sanc-stat span {
+    font-size: 7.5px;
+  }
+
+  .sanc-stat b {
+    font-size: 10.5px;
+  }
+
+  .sanc-grid {
+    gap: 6px;
+  }
+
+  .sanc-card {
+    padding: 5px 8px 5px 12px;
+    gap: 7px;
+    border-width: 2.5px;
+    box-shadow: 3px 3px 0 #0b0b10;
+  }
+
+  .sanc-card-accent {
+    width: 6px;
+    border-right-width: 2px;
+  }
+
+  .sanc-card-main {
+    gap: 2px;
+  }
+
+  .sanc-card-name {
+    font-size: 10.5px;
+  }
+
+  .sanc-pip {
+    width: 7px;
+    height: 7px;
+    border-width: 1.5px;
+  }
+
+  .sanc-rank-num {
+    font-size: 8px;
+  }
+
+  .sanc-card-desc {
+    font-size: 9px;
+    line-height: 1.15;
+  }
+
+  .sanc-up-btn {
+    min-width: 90px;
+    padding: 4px 7px;
+    font-size: 8.5px;
+  }
+}
