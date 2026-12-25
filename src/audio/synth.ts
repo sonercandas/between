@@ -15,63 +15,64 @@ interface ChordBar {
   lead: number[];     // Expressive motif tones Hz (0 = rest)
 }
 
-// 8-bar evolving progression blending D Phrygian (dark ritual) & D Dorian (cosmic lift)
+// 8-bar Psychedelic E Phrygian Dominant (Hijaz) & F Lydian progression (Shpongle / Psy-Breaks vibe)
+// Notes in E Hijaz: E, F, G#, A, B, C, D — hypnotic half-step tension + shimmering #4 lift
 const PROGRESSION_8_BARS: ChordBar[] = [
-  // Bar 0: Dm9 (D Phrygian anchor)
+  // Bar 0: E7b9 (Hypnotic Hijaz drone anchor)
   {
-    root: 73.42,
-    pad: [146.83, 220.0, 261.63, 349.23],
-    arp: [293.66, 349.23, 440.0, 523.25, 440.0, 349.23, 311.13, 587.33],
-    lead: [587.33, 0, 523.25, 440.0, 0, 349.23, 311.13, 293.66],
+    root: 82.41,
+    pad: [164.81, 207.65, 246.94, 349.23],
+    arp: [329.63, 349.23, 415.30, 493.88, 523.25, 493.88, 415.30, 349.23],
+    lead: [659.25, 0, 698.46, 830.61, 0, 698.46, 659.25, 0],
   },
-  // Bar 1: Bbmaj7#11
+  // Bar 1: Fmaj7#11 (Lydian float — instant psychedelic lift!)
   {
-    root: 58.27,
-    pad: [116.54, 174.61, 220.0, 329.63],
-    arp: [233.08, 293.66, 349.23, 440.0, 523.25, 440.0, 349.23, 293.66],
-    lead: [440.0, 0, 523.25, 587.33, 0, 440.0, 349.23, 0],
+    root: 87.31,
+    pad: [174.61, 220.0, 246.94, 329.63],
+    arp: [349.23, 440.0, 493.88, 659.25, 523.25, 493.88, 440.0, 349.23],
+    lead: [880.0, 0, 830.61, 698.46, 0, 659.25, 0, 587.33],
   },
-  // Bar 2: EbMaj7 (Phrygian bII tension)
+  // Bar 2: E Phrygian Drone (swirling fifth + b2 tension)
   {
-    root: 77.78,
-    pad: [155.56, 233.08, 293.66, 392.0],
-    arp: [311.13, 392.0, 466.16, 587.33, 466.16, 392.0, 349.23, 622.25],
-    lead: [622.25, 0, 587.33, 466.16, 0, 392.0, 349.23, 311.13],
+    root: 82.41,
+    pad: [164.81, 246.94, 329.63, 415.30],
+    arp: [329.63, 415.30, 493.88, 659.25, 698.46, 659.25, 493.88, 415.30],
+    lead: [0, 659.25, 830.61, 987.77, 0, 830.61, 698.46, 659.25],
   },
-  // Bar 3: Asus4 -> A7b9 tension
+  // Bar 3: G#dim7 / E (Kaleidoscopic twist)
+  {
+    root: 103.83,
+    pad: [207.65, 246.94, 293.66, 349.23],
+    arp: [415.30, 493.88, 587.33, 698.46, 587.33, 493.88, 415.30, 349.23],
+    lead: [830.61, 698.46, 0, 587.33, 659.25, 0, 493.88, 0],
+  },
+  // Bar 4: Am9 (Deep cosmic breath)
   {
     root: 55.0,
-    pad: [110.0, 164.81, 220.0, 277.18],
-    arp: [220.0, 277.18, 329.63, 440.0, 466.16, 440.0, 329.63, 277.18],
-    lead: [554.37, 0, 440.0, 466.16, 0, 329.63, 293.66, 0],
+    pad: [110.0, 164.81, 246.94, 329.63],
+    arp: [220.0, 329.63, 392.0, 493.88, 523.25, 493.88, 392.0, 329.63],
+    lead: [659.25, 0, 783.99, 880.0, 0, 783.99, 659.25, 0],
   },
-  // Bar 4: Dm11 (Dorian expansion)
+  // Bar 5: Fmaj7#11 (Shimmering stained-glass bloom)
+  {
+    root: 87.31,
+    pad: [174.61, 220.0, 261.63, 329.63],
+    arp: [349.23, 440.0, 523.25, 659.25, 783.99, 659.25, 523.25, 440.0],
+    lead: [0, 880.0, 987.77, 880.0, 698.46, 0, 659.25, 0],
+  },
+  // Bar 6: Dm9 / A (Liquid drift)
   {
     root: 73.42,
     pad: [146.83, 220.0, 261.63, 329.63],
-    arp: [293.66, 349.23, 440.0, 587.33, 659.25, 587.33, 440.0, 349.23],
-    lead: [659.25, 0, 587.33, 440.0, 523.25, 0, 392.0, 349.23],
+    arp: [293.66, 349.23, 440.0, 523.25, 659.25, 523.25, 440.0, 349.23],
+    lead: [587.33, 659.25, 0, 698.46, 587.33, 0, 493.88, 0],
   },
-  // Bar 5: Gm9 (Dorian IV lift with B-natural / Bb interplay)
+  // Bar 7: E7b9#5 turnaround (Pulls right back into the vortex)
   {
-    root: 49.0,
-    pad: [98.0, 146.83, 233.08, 293.66],
-    arp: [196.0, 293.66, 349.23, 440.0, 493.88, 440.0, 349.23, 293.66],
-    lead: [493.88, 0, 440.0, 392.0, 0, 349.23, 293.66, 0],
-  },
-  // Bar 6: Fmaj7 / C (cosmic breadth)
-  {
-    root: 43.65,
-    pad: [130.81, 174.61, 220.0, 329.63],
-    arp: [261.63, 349.23, 440.0, 523.25, 659.25, 523.25, 440.0, 349.23],
-    lead: [523.25, 659.25, 0, 587.33, 440.0, 0, 392.0, 440.0],
-  },
-  // Bar 7: C6/9 -> Eb turnaround
-  {
-    root: 65.41,
-    pad: [130.81, 196.0, 246.94, 311.13],
-    arp: [261.63, 311.13, 392.0, 493.88, 587.33, 466.16, 392.0, 311.13],
-    lead: [587.33, 0, 493.88, 440.0, 392.0, 349.23, 311.13, 0],
+    root: 82.41,
+    pad: [164.81, 207.65, 261.63, 349.23],
+    arp: [329.63, 415.30, 523.25, 659.25, 698.46, 587.33, 493.88, 415.30],
+    lead: [830.61, 0, 698.46, 659.25, 523.25, 493.88, 415.30, 0],
   },
 ];
 
@@ -120,6 +121,12 @@ export class AudioEngine {
   private intensity = 0.2;
   private musicMode: MusicMode = 'title';
   private frequency: FrequencyMode = 'lucid';
+
+  // DMT Carrier Wave state (rising crystalline hum from 38% -> 75%, snaps out on Breakthrough!)
+  private carrierOscA: OscillatorNode | null = null;
+  private carrierOscB: OscillatorNode | null = null;
+  private carrierGain: GainNode | null = null;
+  private lastThresholdPct = 0;
 
   // Entity vocalization state
   private voiceMode: VoiceMode = 'entity';
@@ -362,6 +369,52 @@ export class AudioEngine {
     this.applyAtmosphere(false);
   }
 
+  public setThreshold(pct: number): void {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const prev = this.lastThresholdPct;
+    this.lastThresholdPct = clamped;
+    if (!this.ctx || !this.master || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Lazy-init quiet dual-sine Carrier Wave pair
+    if (!this.carrierOscA || !this.carrierOscB || !this.carrierGain) {
+      const g = this.ctx.createGain();
+      g.gain.value = 0.0001;
+      const oA = this.ctx.createOscillator();
+      const oB = this.ctx.createOscillator();
+      oA.type = 'sine';
+      oB.type = 'sine';
+      oA.frequency.value = 420;
+      oB.frequency.value = 424;
+      oA.connect(g);
+      oB.connect(g);
+      g.connect(this.master);
+      oA.start();
+      oB.start();
+      this.carrierOscA = oA;
+      this.carrierOscB = oB;
+      this.carrierGain = g;
+    }
+
+    // 38% -> 75%: rising crystalline carrier wave (420Hz -> 1080Hz)
+    // 75%+ (Breakthrough): snaps cleanly into stillness/clarity!
+    if (clamped >= 38 && clamped < 75) {
+      const t = (clamped - 38) / 37;
+      const freq = 420 + t * t * 660;
+      const vol = 0.006 + t * 0.032;
+      this.carrierOscA.frequency.setTargetAtTime(freq, now, 0.08);
+      this.carrierOscB.frequency.setTargetAtTime(freq * 1.008 + 3.5, now, 0.08);
+      this.carrierGain.gain.setTargetAtTime(vol, now, 0.08);
+    } else {
+      this.carrierGain.gain.setTargetAtTime(0.0001, now, 0.06);
+      // Crisp "membrane pop" chime on the exact moment of crossing into Breakthrough!
+      if (prev < 75 && clamped >= 75) {
+        this.triggerGlassBell(1174.66, now, 0.9);
+        this.triggerGlassBell(1760.0, now + 0.04, 0.75);
+      }
+    }
+  }
+
   public setFrequency(freq: FrequencyMode): void {
     if (this.frequency === freq) return;
     this.frequency = freq;
@@ -445,55 +498,55 @@ export class AudioEngine {
 
     switch (this.musicMode) {
       case 'title':
-        pad = 0.28;
-        drum = 0.0;
-        bass = 0.12;
-        arp = 0.16;
-        lead = 0.04;
-        reverb = 0.46;
-        break;
-      case 'explore':
         pad = 0.24;
         drum = 0.0;
-        bass = 0.20;
-        arp = 0.22;
+        bass = 0.14;
+        arp = 0.16;
         lead = 0.06;
+        reverb = 0.44;
+        break;
+      case 'explore':
+        pad = 0.22;
+        drum = 0.06;
+        bass = 0.18;
+        arp = 0.18;
+        lead = 0.08;
         reverb = 0.38;
         break;
       case 'entity':
-        pad = 0.26;
+        pad = 0.24;
         drum = 0.0;
-        bass = 0.08;
-        arp = 0.17;
-        lead = 0.24; // eerie glass-bell harmonic motif
-        reverb = 0.52;
+        bass = 0.10;
+        arp = 0.14;
+        lead = 0.20;
+        reverb = 0.48;
         break;
       case 'combat':
         pad = 0.20;
-        drum = 0.34;
-        bass = 0.28;
+        drum = 0.22;
+        bass = 0.24;
         arp = 0.22;
-        lead = 0.20;
-        reverb = 0.30;
+        lead = 0.15;
+        reverb = 0.34;
         break;
       case 'boss':
         pad = 0.22;
-        drum = 0.40;
-        bass = 0.32;
+        drum = 0.26;
+        bass = 0.26;
         arp = 0.24;
-        lead = 0.25;
-        reverb = 0.34;
+        lead = 0.18;
+        reverb = 0.36;
         break;
     }
 
-    const freqReverbMul = isHyper ? 1.42 : 0.72;
-    this.padBus.gain.setTargetAtTime(pad * (isHyper ? 1.15 : 0.92), now, tc);
+    const freqReverbMul = isHyper ? 1.32 : 0.85;
+    this.padBus.gain.setTargetAtTime(pad * (isHyper ? 1.1 : 0.95), now, tc);
     this.drumBus.gain.setTargetAtTime(drum, now, tc);
     this.bassBus.gain.setTargetAtTime(bass, now, tc);
-    this.arpBus.gain.setTargetAtTime(arp * (isHyper ? 1.12 : 0.98), now, tc);
+    this.arpBus.gain.setTargetAtTime(arp * (isHyper ? 1.08 : 0.98), now, tc);
     this.leadBus.gain.setTargetAtTime(lead, now, tc);
     if (this.musicReverbSend) {
-      this.musicReverbSend.gain.setTargetAtTime(Math.min(0.75, reverb * freqReverbMul), now, tc);
+      this.musicReverbSend.gain.setTargetAtTime(Math.min(0.68, reverb * freqReverbMul), now, tc);
     }
   }
 
@@ -501,7 +554,7 @@ export class AudioEngine {
     let bpm = 104;
     switch (this.musicMode) {
       case 'title':
-        bpm = 90;
+        bpm = 92;
         break;
       case 'explore':
         bpm = 106;
@@ -513,7 +566,7 @@ export class AudioEngine {
         bpm = 124;
         break;
       case 'boss':
-        bpm = 134;
+        bpm = 132;
         break;
     }
     const slowScale = 1 + this.slowMoAmt * 0.42;
@@ -531,9 +584,12 @@ export class AudioEngine {
       const lookahead = 0.11;
       let guard = 0;
       while (this.nextStepTime < this.ctx.currentTime + lookahead && guard < 8) {
-        this.scheduleStep(this.step, this.nextStepTime);
-        this.nextStepTime += this.getStepDurationSeconds();
-        this.step = (this.step + 1) % 128; // 8 bars * 16 steps
+        const stepDur = this.getStepDurationSeconds();
+        // Crisp light swing (8%) so fast combat feels bouncy & hypnotic, never sluggish
+        const swingOffset = this.step % 2 === 1 ? stepDur * 0.08 : 0;
+        this.scheduleStep(this.step, this.nextStepTime + swingOffset);
+        this.nextStepTime += stepDur;
+        this.step = (this.step + 1) % 256; // 16-bar evolving cycle (Phrase A + Phrase B)
         guard++;
       }
     }, 25);
@@ -541,79 +597,101 @@ export class AudioEngine {
 
   private scheduleStep(s: number, time: number) {
     if (!this.ctx) return;
-    const barIdx = Math.floor(s / 16) % PROGRESSION_8_BARS.length;
+    const totalBar = Math.floor(s / 16);
+    const barIdx = totalBar % PROGRESSION_8_BARS.length;
+    const isPhraseB = totalBar >= 8;
     const barStep = s % 16;
     const bar = PROGRESSION_8_BARS[barIdx];
-    const pitchShift = this.slowMoAmt > 0.1 ? 1 - this.slowMoAmt * 0.16 : 1.0;
+    const pitchShift = this.slowMoAmt > 0.1 ? 1 - this.slowMoAmt * 0.14 : 1.0;
 
-    // 1. Warm detuned Juno-style dark cosmic pad chords (at start of each bar)
+    // 1. Warm silky pad chords (at start of each bar)
     if (barStep === 0) {
       const barDur = this.getStepDurationSeconds() * 16;
       this.triggerJunoPad(bar.pad, time, barDur, pitchShift);
     }
 
-    // 2. Punchy analog synthwave drum machine (active in combat & boss)
+    // 2. Upbeat, warm liquid-groove drums (energetic for fast combat, soft timbre so zero ear fatigue!)
     if (this.musicMode === 'combat' || this.musicMode === 'boss') {
       const isBoss = this.musicMode === 'boss';
-      // Kick on 0, 4, 8, 12 + synthwave syncopation
+      // Driving syncopated groove kick (0, 6, 10 + boss/phrase-B turnaround)
       if (
         barStep === 0 ||
-        barStep === 4 ||
-        barStep === 8 ||
-        barStep === 12 ||
-        (isBoss && (barStep === 10 || (barIdx % 2 === 1 && barStep === 14)))
+        barStep === 6 ||
+        barStep === 10 ||
+        (isBoss && (barStep === 14 || barStep === 3)) ||
+        (isPhraseB && barStep === 14 && barIdx % 2 === 1)
       ) {
-        this.triggerKick(time, barStep % 4 === 0 ? 1.0 : 0.78);
+        this.triggerKick(time, barStep === 0 ? 0.88 : 0.64);
       }
-      // Gated snare on 4 & 12 (+ ghost hit in boss)
+      // Crisp woody rimshot / brush on 4 & 12 + light ghost syncopation
       if (barStep === 4 || barStep === 12) {
-        this.triggerGatedSnare(time, 1.0);
-      } else if (isBoss && barStep === 15 && barIdx % 2 === 1) {
-        this.triggerGatedSnare(time, 0.45);
+        this.triggerGatedSnare(time, 0.78);
+      } else if (barStep === 9 || (isPhraseB && barStep === 15)) {
+        this.triggerGatedSnare(time, 0.26);
       }
-      // Crisp 16th hi-hats
-      if (isBoss || this.intensity > 0.45 || barStep % 2 === 0) {
-        const open = barStep === 2 || barStep === 10;
-        const vel = barStep % 4 === 2 ? 0.85 : barStep % 2 === 0 ? 0.52 : 0.34;
+      // Lively brushed shaker/hat on 8ths + offbeat 16th energy
+      if (barStep % 2 === 0 || barStep === 7 || barStep === 15 || (isBoss && barStep === 11)) {
+        const open = barStep === 2 || barStep === 14;
+        const vel = barStep % 4 === 2 ? 0.54 : barStep % 2 === 0 ? 0.36 : 0.24;
         this.triggerHiHat(time, vel, open);
       }
+    } else if (this.musicMode === 'explore' && (barStep === 4 || barStep === 12)) {
+      this.triggerHiHat(time, 0.2, false);
     }
 
-    // 3. Driving octave-jumping Moog sub-bassline
+    // 3. Buoyant, round walking sub-bass (energetic bounce, warm tone)
     if (this.musicMode === 'combat' || this.musicMode === 'boss') {
-      const oct = barStep % 4 === 2 || barStep === 15 ? 2 : 1;
-      const rootSlide = barStep === 14 && barIdx % 2 === 1 ? 1.0595 : 1.0; // Phrygian b2 turnaround
-      this.triggerMoogBass(bar.root * oct * rootSlide * pitchShift, time, 0.14, 0.9);
-    } else if (this.musicMode === 'explore') {
-      if (barStep % 2 === 0) {
-        const oct = barStep % 8 === 6 ? 2 : 1;
-        this.triggerMoogBass(bar.root * oct * pitchShift, time, 0.22, 0.65);
+      if (
+        barStep === 0 ||
+        barStep === 3 ||
+        barStep === 6 ||
+        barStep === 10 ||
+        barStep === 14
+      ) {
+        const oct = barStep === 6 || barStep === 14 ? (isPhraseB ? 2 : 1.5) : 1;
+        this.triggerMoogBass(bar.root * oct * pitchShift, time, 0.24, barStep === 0 ? 0.86 : 0.66);
       }
-    } else if (barStep === 0 || barStep === 8) {
-      // Deep atmospheric root pulse in title / entity
-      this.triggerMoogBass(bar.root * pitchShift, time, 0.55, 0.45);
+    } else if (this.musicMode === 'explore') {
+      if (barStep === 0 || barStep === 10) {
+        this.triggerMoogBass(bar.root * pitchShift, time, 0.42, 0.58);
+      }
+    } else if (barStep === 0) {
+      this.triggerMoogBass(bar.root * pitchShift, time, 0.72, 0.45);
     }
 
-    // 4. Haunting cosmic arpeggiator routed through stereo delay + cathedral reverb
-    const arpActive =
-      this.musicMode === 'combat' ||
-      this.musicMode === 'boss' ||
-      (this.musicMode === 'explore' && (barStep % 2 === 0 || this.intensity > 0.3)) ||
-      ((this.musicMode === 'title' || this.musicMode === 'entity') && barStep % 4 === 0);
-
-    if (arpActive) {
-      const arpIdx = (barStep + barIdx * 3) % bar.arp.length;
-      const octMul = barStep >= 12 && barIdx % 2 === 1 ? 1.5 : 1.0;
-      const freq = bar.arp[arpIdx] * octMul * pitchShift;
-      this.triggerArpNote(freq, time, this.musicMode === 'entity' ? 0.36 : 0.2);
+    // 4. Upbeat Rhodes Electric Piano comping & sparkling arpeggio
+    const rhodesBeat =
+      barStep === 0 ||
+      barStep === 3 ||
+      barStep === 6 ||
+      barStep === 8 ||
+      barStep === 10 ||
+      barStep === 14;
+    if (
+      rhodesBeat &&
+      (this.musicMode === 'combat' ||
+        this.musicMode === 'boss' ||
+        this.musicMode === 'explore' ||
+        ((this.musicMode === 'title' || this.musicMode === 'entity') && (barStep === 0 || barStep === 6)))
+    ) {
+      if (barStep === 0) {
+        for (let ci = 0; ci < Math.min(3, bar.pad.length); ci++) {
+          this.triggerArpNote(bar.pad[ci] * 2 * pitchShift, time + ci * 0.018, 0.52);
+        }
+      } else {
+        const noteIdx = (barStep + barIdx * 2 + (isPhraseB ? 1 : 0)) % bar.arp.length;
+        const freq = bar.arp[noteIdx] * pitchShift;
+        this.triggerArpNote(freq, time, 0.32);
+      }
     }
 
-    // 5. Expressive lead synth (combat/boss) & eerie glass-bell harmonic motif (entity)
+    // 5. Tasteful vibraphone/flute motif (alternates bars so it grooves without fatigue)
     if (this.musicMode === 'combat' || this.musicMode === 'boss') {
-      if (barStep % 2 === 0) {
+      const playLeadBar = isPhraseB ? barIdx % 2 === 0 : barIdx % 4 === 1 || barIdx % 4 === 3;
+      if (playLeadBar && barStep % 2 === 0) {
         const note = bar.lead[barStep >> 1];
         if (note > 0) {
-          this.triggerLeadNote(note * pitchShift, time, 0.32);
+          this.triggerLeadNote(note * pitchShift, time, 0.36);
         }
       }
     } else if (this.musicMode === 'entity') {
@@ -751,38 +829,37 @@ export class AudioEngine {
     if (!this.ctx || !this.drumBus || !this.noiseBuffer) return;
     const ctx = this.ctx;
 
-    // Punchy drum body
+    // Warm woody rimshot body (replaces harsh 80s gated snare)
     const body = ctx.createOscillator();
     const bg = ctx.createGain();
     body.type = 'triangle';
-    body.frequency.setValueAtTime(205, time);
-    body.frequency.exponentialRampToValueAtTime(108, time + 0.08);
-    bg.gain.setValueAtTime(0.42 * vel, time);
-    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.12);
+    body.frequency.setValueAtTime(340, time);
+    body.frequency.exponentialRampToValueAtTime(165, time + 0.045);
+    bg.gain.setValueAtTime(0.26 * vel, time);
+    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.075);
     body.connect(bg);
     bg.connect(this.drumBus);
     body.start(time);
-    body.stop(time + 0.14);
+    body.stop(time + 0.085);
 
-    // Gated 80s synthwave noise burst
+    // Soft brushed snare swish
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(2100, time);
-    hp.Q.value = 0.75;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450, time);
+    bp.Q.value = 1.1;
 
     const ng = ctx.createGain();
     ng.gain.setValueAtTime(0.001, time);
-    ng.gain.linearRampToValueAtTime(0.52 * vel, time + 0.004);
-    ng.gain.setValueAtTime(0.42 * vel, time + 0.095);
-    ng.gain.exponentialRampToValueAtTime(0.001, time + 0.165);
+    ng.gain.linearRampToValueAtTime(0.2 * vel, time + 0.006);
+    ng.gain.exponentialRampToValueAtTime(0.001, time + 0.11);
 
-    src.connect(hp);
-    hp.connect(ng);
+    src.connect(bp);
+    bp.connect(ng);
     ng.connect(this.drumBus);
     if (this.musicReverbSend) ng.connect(this.musicReverbSend);
-    src.start(time, Math.random() * 0.5, 0.2);
+    src.start(time, Math.random() * 0.5, 0.14);
   }
 
   private triggerHiHat(time: number, vel: number, open: boolean) {
@@ -791,18 +868,20 @@ export class AudioEngine {
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(7200, time);
+    // Muted warm vinyl shaker instead of piercing 7.2kHz hat
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(4600, time);
+    bp.Q.value = 0.9;
 
     const g = ctx.createGain();
-    const dur = open ? 0.11 : 0.038;
+    const dur = open ? 0.095 : 0.032;
     g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(0.22 * vel, time + 0.002);
+    g.gain.linearRampToValueAtTime(0.14 * vel, time + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0008, time + dur);
 
-    src.connect(hp);
-    hp.connect(g);
+    src.connect(bp);
+    bp.connect(g);
     g.connect(this.drumBus);
     src.start(time, Math.random() * 0.8, dur + 0.02);
   }
@@ -811,99 +890,116 @@ export class AudioEngine {
     if (!this.ctx || !this.bassBus) return;
     const ctx = this.ctx;
 
-    const saw = ctx.createOscillator();
-    const sub = ctx.createOscillator();
-    saw.type = 'sawtooth';
-    sub.type = 'triangle';
-    saw.frequency.setValueAtTime(freq, time);
-    sub.frequency.setValueAtTime(freq * 0.5, time);
+    // Liquid psy-dub bass: pure sub sine + resonant filter-swept triangle
+    const fundamental = ctx.createOscillator();
+    const warm = ctx.createOscillator();
+    fundamental.type = 'sine';
+    warm.type = 'triangle';
+    fundamental.frequency.setValueAtTime(freq, time);
+    warm.frequency.setValueAtTime(freq * 2, time);
 
+    // Slow bar-phased filter breathing so the bass squelches & morphs organically!
+    const sweep = 0.5 + 0.5 * Math.sin(time * 0.55);
     const lpf = ctx.createBiquadFilter();
     lpf.type = 'lowpass';
-    lpf.Q.value = 3.4;
-    lpf.frequency.setValueAtTime(980 + this.intensity * 450, time);
-    lpf.frequency.exponentialRampToValueAtTime(145, time + Math.min(0.14, dur));
+    lpf.Q.value = 3.2 + sweep * 2.2;
+    lpf.frequency.setValueAtTime(340 + sweep * 420 + this.intensity * 260, time);
+    lpf.frequency.exponentialRampToValueAtTime(140, time + Math.min(0.26, dur));
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(0.36 * vel, time + 0.008);
+    g.gain.linearRampToValueAtTime(0.32 * vel, time + 0.012);
     g.gain.exponentialRampToValueAtTime(0.001, time + dur);
 
-    saw.connect(lpf);
-    sub.connect(lpf);
+    const warmGain = ctx.createGain();
+    warmGain.gain.value = 0.42;
+
+    fundamental.connect(g);
+    warm.connect(warmGain);
+    warmGain.connect(lpf);
     lpf.connect(g);
     g.connect(this.bassBus);
 
-    saw.start(time);
-    sub.start(time);
-    saw.stop(time + dur + 0.02);
-    sub.stop(time + dur + 0.02);
+    fundamental.start(time);
+    warm.start(time);
+    fundamental.stop(time + dur + 0.03);
+    warm.stop(time + dur + 0.03);
   }
 
   private triggerArpNote(freq: number, time: number, dur: number) {
     if (!this.ctx || !this.arpBus) return;
     const ctx = this.ctx;
-    const o1 = ctx.createOscillator();
-    const o2 = ctx.createOscillator();
-    o1.type = 'triangle';
-    o2.type = 'sawtooth';
-    o1.frequency.setValueAtTime(freq, time);
-    o2.frequency.setValueAtTime(freq, time);
-    o2.detune.setValueAtTime(7, time);
+
+    // Psychedelic sitar-kalimba pluck: resonant bandpass shimmer + fifth harmonic overtone
+    const body = ctx.createOscillator();
+    const overtone = ctx.createOscillator();
+    body.type = 'triangle';
+    overtone.type = 'sine';
+    body.frequency.setValueAtTime(freq * 1.006, time);
+    body.frequency.exponentialRampToValueAtTime(freq, time + 0.025);
+    overtone.frequency.setValueAtTime(freq * 1.5, time); // mystical fifth harmonic
+
+    const overGain = ctx.createGain();
+    overGain.gain.setValueAtTime(0.09, time);
+    overGain.gain.exponentialRampToValueAtTime(0.001, time + Math.min(0.18, dur * 0.55));
 
     const f = ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.setValueAtTime(2800, time);
-    f.frequency.exponentialRampToValueAtTime(750, time + dur);
+    f.type = 'bandpass';
+    const swirl = 0.5 + 0.5 * Math.sin(time * 0.72);
+    f.frequency.setValueAtTime(950 + swirl * 1250 + this.intensity * 420, time);
+    f.Q.value = 1.65;
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(0.15, time + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0008, time + dur);
+    g.gain.linearRampToValueAtTime(0.16, time + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, time + dur + 0.16);
 
-    o1.connect(f);
-    o2.connect(f);
+    body.connect(f);
+    overtone.connect(overGain);
+    overGain.connect(f);
     f.connect(g);
     g.connect(this.arpBus);
 
-    o1.start(time);
-    o2.start(time);
-    o1.stop(time + dur + 0.03);
-    o2.stop(time + dur + 0.03);
+    body.start(time);
+    overtone.start(time);
+    body.stop(time + dur + 0.18);
+    overtone.stop(time + dur + 0.18);
   }
 
   private triggerLeadNote(freq: number, time: number, dur: number) {
     if (!this.ctx || !this.leadBus) return;
     const ctx = this.ctx;
+
+    // Hypnotic eastern-psychedelic bansuri / liquid synth lead with micro-glide & swirling LFO
     const o1 = ctx.createOscillator();
     const o2 = ctx.createOscillator();
-    o1.type = 'sawtooth';
+    o1.type = 'sine';
     o2.type = 'triangle';
-    o1.frequency.setValueAtTime(freq * 0.985, time);
-    o1.frequency.exponentialRampToValueAtTime(freq, time + 0.035);
-    o2.frequency.setValueAtTime(freq, time);
-    o2.detune.setValueAtTime(-10, time);
+    o1.frequency.setValueAtTime(freq * 0.96, time);
+    o1.frequency.exponentialRampToValueAtTime(freq, time + 0.055);
+    o2.frequency.setValueAtTime(freq * 0.96, time);
+    o2.frequency.exponentialRampToValueAtTime(freq, time + 0.055);
+    o2.detune.setValueAtTime(8, time);
 
-    // Subtle expressivo vibrato
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
-    lfo.frequency.value = 5.4;
-    lfoGain.gain.value = 3.5;
+    lfo.frequency.value = 5.2;
+    lfoGain.gain.value = 4.2;
     lfo.connect(lfoGain);
     lfoGain.connect(o1.frequency);
     lfoGain.connect(o2.frequency);
 
     const filt = ctx.createBiquadFilter();
     filt.type = 'lowpass';
-    filt.frequency.setValueAtTime(2400, time);
-    filt.frequency.exponentialRampToValueAtTime(1100, time + dur);
-    filt.Q.value = 2.0;
+    filt.frequency.setValueAtTime(1950, time);
+    filt.frequency.exponentialRampToValueAtTime(780, time + dur);
+    filt.Q.value = 1.8;
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(0.16, time + 0.028);
-    g.gain.setValueAtTime(0.13, time + dur * 0.65);
-    g.gain.exponentialRampToValueAtTime(0.0008, time + dur + 0.08);
+    g.gain.linearRampToValueAtTime(0.13, time + 0.045);
+    g.gain.setValueAtTime(0.1, time + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0008, time + dur + 0.22);
 
     o1.connect(filt);
     o2.connect(filt);
@@ -913,9 +1009,9 @@ export class AudioEngine {
     lfo.start(time);
     o1.start(time);
     o2.start(time);
-    lfo.stop(time + dur + 0.1);
-    o1.stop(time + dur + 0.1);
-    o2.stop(time + dur + 0.1);
+    lfo.stop(time + dur + 0.24);
+    o1.stop(time + dur + 0.24);
+    o2.stop(time + dur + 0.24);
   }
 
   private triggerGlassBell(freq: number, time: number, dur: number) {

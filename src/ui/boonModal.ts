@@ -1,10 +1,13 @@
 import './progression.css';
 import {
+  BRAIN_REGIONS,
   BoonDef,
-  BoonSlot,
   PATRON_META,
   PatronId,
   RunBuild,
+  SYNAPSE_LINKS,
+  getActiveSynapseLinks,
+  getBrainRegionRanks,
   rollBoonChoices,
 } from '../data/roguelikeProgression';
 import { SFX } from '../audio/synth';
@@ -16,14 +19,6 @@ export interface BoonModalOptions {
   patronBias?: PatronId;
   onPick: (boon: BoonDef) => void;
 }
-
-const SLOT_LABELS: Record<BoonSlot, string> = {
-  slash: 'SLASH',
-  cast: 'CAST',
-  dash: 'DASH',
-  ego: '✦ EGO DEATH',
-  passive: 'PASSIVE',
-};
 
 const ROMAN = ['0', 'I', 'II', 'III'] as const;
 
@@ -50,7 +45,6 @@ function ensureBoonOverlay(): HTMLElement {
   }
   el.classList.add('prog-overlay');
   el.classList.remove('hidden', 'prog-closing', 'prog-open');
-  // Force reflow so CSS entrance transition always plays cleanly!
   void el.offsetWidth;
   requestAnimationFrame(() => el!.classList.add('prog-open'));
   return el;
@@ -69,12 +63,12 @@ function closeBoonOverlay(el: HTMLElement, onDone?: () => void): void {
 
 function formatAlignmentBadge(alignment: number): { label: string; cls: string } {
   if (alignment < 0) {
-    return { label: `CHEMISTRY · LUCID (${alignment})`, cls: 'align-lucid' };
+    return { label: `SKEPTIC · LUCID (${alignment})`, cls: 'align-lucid' };
   }
   if (alignment > 0) {
-    return { label: `CONTACT · HYPERSPACE (+${alignment})`, cls: 'align-hyper' };
+    return { label: `OPEN · CONTACT (+${alignment})`, cls: 'align-hyper' };
   }
-  return { label: 'THRESHOLD · BALANCED', cls: 'align-neutral' };
+  return { label: 'MIND · BALANCED', cls: 'align-neutral' };
 }
 
 function rollFreshChoices(
@@ -97,10 +91,64 @@ function rollFreshChoices(
   return next;
 }
 
+function renderBrainMapHtml(build: RunBuild): string {
+  const ranks = getBrainRegionRanks(build);
+  const activeLinks = getActiveSynapseLinks(build);
+  const activeIds = new Set(activeLinks.map((l) => l.id));
+
+  const linksHtml = SYNAPSE_LINKS.map((link) => {
+    const on = activeIds.has(link.id);
+    return `
+      <div class="brain-link-pill ${on ? 'is-active' : ''}" style="--link-accent:${link.accent}">
+        <span class="brain-link-name">${escHtml(link.name)}</span>
+        <span class="brain-link-desc">${escHtml(link.desc)}</span>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="brain-map-bar" id="brain-map-bar">
+      <div class="brain-svg-wrap" aria-label="Brain Region Map">
+        <svg viewBox="0 0 180 96" class="brain-svg" aria-hidden="true">
+          <!-- Outer ink brain silhouette -->
+          <path d="M26 58 C18 42, 26 18, 52 14 C68 8, 98 8, 118 16 C144 16, 160 34, 156 54 C154 70, 140 78, 122 76 C112 84, 96 86, 84 80 C68 86, 42 82, 26 58 Z"
+            fill="#11131e" stroke="#0b0b10" stroke-width="4" />
+          <!-- Synapse Link pathways -->
+          <line x1="60" y1="36" x2="126" y2="38" class="brain-wire ${activeIds.has('hand_eye') ? 'is-on' : ''}" stroke="#00e5ff" stroke-width="3.2" stroke-dasharray="4 3" />
+          <line x1="126" y1="38" x2="92" y2="64" class="brain-wire ${activeIds.has('vision') ? 'is-on' : ''}" stroke="#ffd447" stroke-width="3.2" stroke-dasharray="4 3" />
+          <line x1="60" y1="36" x2="92" y2="64" class="brain-wire ${activeIds.has('adrenal') ? 'is-on' : ''}" stroke="#ff168a" stroke-width="3.2" stroke-dasharray="4 3" />
+          <!-- Motor Cortex lobe (front/top-left) -->
+          <g class="brain-lobe ${ranks.motor > 0 ? 'is-lit' : ''}" data-lobe="motor">
+            <circle cx="60" cy="36" r="17" fill="#00e5ff" fill-opacity="${ranks.motor > 0 ? '0.92' : '0.24'}" stroke="#0b0b10" stroke-width="2.6" />
+            <text x="60" y="34" text-anchor="middle" class="brain-lobe-lbl">MOTOR</text>
+            <text x="60" y="44" text-anchor="middle" class="brain-lobe-num">${ranks.motor}</text>
+          </g>
+          <!-- Visual Cortex lobe (back/right) -->
+          <g class="brain-lobe ${ranks.visual > 0 ? 'is-lit' : ''}" data-lobe="visual">
+            <circle cx="126" cy="38" r="17" fill="#ffd447" fill-opacity="${ranks.visual > 0 ? '0.92' : '0.24'}" stroke="#0b0b10" stroke-width="2.6" />
+            <text x="126" y="36" text-anchor="middle" class="brain-lobe-lbl">VISUAL</text>
+            <text x="126" y="46" text-anchor="middle" class="brain-lobe-num">${ranks.visual}</text>
+          </g>
+          <!-- Limbic Core lobe (center/lower) -->
+          <g class="brain-lobe ${ranks.limbic > 0 ? 'is-lit' : ''}" data-lobe="limbic">
+            <circle cx="92" cy="64" r="17" fill="#ff168a" fill-opacity="${ranks.limbic > 0 ? '0.92' : '0.24'}" stroke="#0b0b10" stroke-width="2.6" />
+            <text x="92" y="62" text-anchor="middle" class="brain-lobe-lbl">LIMBIC</text>
+            <text x="92" y="72" text-anchor="middle" class="brain-lobe-num">${ranks.limbic}</text>
+          </g>
+        </svg>
+      </div>
+      <div class="brain-links-col">
+        <div class="brain-links-hdr">SYNAPSE LINKS · UPGRADE 2+ REGIONS TO LINK</div>
+        <div class="brain-links-grid">${linksHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
 export function openBoonModal(opts: BoonModalOptions): void {
   const overlay = ensureBoonOverlay();
-  const title = opts.title ?? 'THRESHOLD BOON';
-  const subtitle = opts.subtitle ?? 'IMPRINT ONE REALITY FRACTURE INTO YOUR RUN';
+  const title = opts.title ?? 'REWIRE YOUR BRAIN';
+  const subtitle = opts.subtitle ?? 'PICK ONE BRAIN REGION UPGRADE · LINK REGIONS FOR BONUSES';
   let choices = rollBoonChoices(opts.build, 3, opts.patronBias);
 
   const render = () => {
@@ -114,14 +162,15 @@ export function openBoonModal(opts: BoonModalOptions): void {
       choices.length === 0
         ? `
           <div class="boon-empty-panel">
-            <div class="boon-empty-title">ALL ANOMALIES AT PEAK RESONANCE</div>
-            <p class="boon-empty-copy">Every boon across the Log, Mantis Surgeons, and Machine Elves is already at Rank III.</p>
+            <div class="boon-empty-title">BRAIN FULLY WIRED</div>
+            <p class="boon-empty-copy">Every upgrade from the Field Log, Mantis Observers, and Machine Elves is already at Rank III.</p>
             <button type="button" class="prog-btn prog-btn-primary" id="boon-empty-close">CONTINUE ▸</button>
           </div>
         `
         : choices
             .map((boon, idx) => {
               const patron = PATRON_META[boon.patron];
+              const region = BRAIN_REGIONS[boon.region];
               const curRank = Math.max(0, Math.min(boon.maxRank, opts.build.boons[boon.id] ?? 0));
               const nextRank = Math.min(boon.maxRank, curRank + 1);
               const nextDetail = boon.rankDetails[nextRank - 1] ?? boon.summary;
@@ -142,11 +191,12 @@ export function openBoonModal(opts: BoonModalOptions): void {
                   type="button"
                   class="boon-card patron-${boon.patron}"
                   data-boon-idx="${idx}"
-                  style="--boon-accent:${boon.accent};--patron-accent:${patron.accent};--patron-sec:${patron.secondary};"
+                  data-region="${boon.region}"
+                  style="--boon-accent:${boon.accent};--patron-accent:${patron.accent};--patron-sec:${patron.secondary};--region-accent:${region.accent};"
                 >
                   <div class="boon-patron-banner">
                     <span class="boon-patron-name">${patron.label}</span>
-                    <span class="boon-slot-pill slot-${boon.slot}">${SLOT_LABELS[boon.slot]}</span>
+                    <span class="boon-region-pill" style="background:${region.accent};color:#0b0b10;">${region.shortName} · ${region.focus}</span>
                   </div>
 
                   <div class="boon-card-body">
@@ -168,7 +218,7 @@ export function openBoonModal(opts: BoonModalOptions): void {
                   </div>
 
                   <div class="boon-card-foot">
-                    <span class="boon-cta">IMPRINT BOON ▸</span>
+                    <span class="boon-cta">WIRE ${region.shortName} ▸</span>
                   </div>
                 </button>
               `;
@@ -189,6 +239,8 @@ export function openBoonModal(opts: BoonModalOptions): void {
             ${rerollBtnHtml}
           </div>
         </div>
+
+        ${renderBrainMapHtml(opts.build)}
 
         <div class="boon-grid">
           ${cardsHtml}
@@ -213,7 +265,15 @@ export function openBoonModal(opts: BoonModalOptions): void {
       closeBoonOverlay(overlay);
     });
 
+    const lobes = overlay.querySelectorAll<SVGGElement>('[data-lobe]');
     overlay.querySelectorAll<HTMLButtonElement>('[data-boon-idx]').forEach((cardEl) => {
+      const reg = cardEl.dataset.region;
+      cardEl.addEventListener('mouseenter', () => {
+        lobes.forEach((l) => l.classList.toggle('is-hover', l.dataset.lobe === reg));
+      });
+      cardEl.addEventListener('mouseleave', () => {
+        lobes.forEach((l) => l.classList.remove('is-hover'));
+      });
       cardEl.addEventListener('click', () => {
         const idx = Number(cardEl.dataset.boonIdx);
         const picked = choices[idx];

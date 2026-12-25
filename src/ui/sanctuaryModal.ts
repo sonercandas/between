@@ -115,7 +115,8 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
       const isMax = rank >= up.maxRank;
       const nextCost = isMax ? null : (up.costs[rank] ?? null);
       const canAfford = nextCost !== null && meta.traces >= nextCost;
-      const spanClass = index === META_UPGRADES.length - 1 ? 'sanc-card-wide' : '';
+      const spanClass =
+        META_UPGRADES.length % 2 === 1 && index === META_UPGRADES.length - 1 ? 'sanc-card-wide' : '';
 
       const pipsHtml = Array.from({ length: up.maxRank }, (_, i) => {
         const stateCls =

@@ -39,6 +39,7 @@ export interface RenderPlayer {
   hp: number;
   maxHp: number;
   dashTimer: number;
+  jumpZ: number;
   invulnTimer: number;
   slashTimer: number;
   slashDuration: number;
@@ -275,6 +276,8 @@ const ChromaticVignetteShader = {
     tDiffuse: { value: null },
     uVignette: { value: 0.34 },
     uChroma: { value: 0.0012 },
+    uHyper: { value: 0.0 },
+    uTime: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -287,6 +290,8 @@ const ChromaticVignetteShader = {
     uniform sampler2D tDiffuse;
     uniform float uVignette;
     uniform float uChroma;
+    uniform float uHyper;
+    uniform float uTime;
     varying vec2 vUv;
     void main() {
       vec2 center = vUv - 0.5;
@@ -297,6 +302,18 @@ const ChromaticVignetteShader = {
       float g = texture2D(tDiffuse, vUv).g;
       float b = texture2D(tDiffuse, vUv - dir * shift).b;
       vec3 col = vec3(r, g, b);
+      // Subtle iridescent stained-glass edge aura during Crossing / Breakthrough
+      if (uHyper > 0.01) {
+        float ang = atan(center.y, center.x);
+        float petal = 0.5 + 0.5 * sin(ang * 8.0 + uTime * 1.6);
+        vec3 gold = vec3(1.0, 0.84, 0.36);
+        vec3 teal = vec3(0.18, 0.94, 0.88);
+        vec3 jewel = mix(teal, gold, petal);
+        float rim = smoothstep(0.32, 0.78, dist) * uHyper * 0.22;
+        col += jewel * rim;
+        // Crisp "more real than real" micro-contrast lift in Breakthrough
+        col = mix(col, col * 1.06 + vec3(0.012, 0.006, 0.018), uHyper * 0.45);
+      }
       float vig = smoothstep(0.95, 0.28, dist);
       col *= mix(1.0 - uVignette, 1.0, vig);
       gl_FragColor = vec4(col, 1.0);
@@ -350,6 +367,8 @@ export class GraphicRenderer {
   private sporePoints!: THREE.Points;
   private sporeBasePos: Float32Array = new Float32Array(0);
   private abyssHalo!: THREE.Mesh;
+  private chrysanthemumInner!: THREE.Mesh;
+  private chrysanthemumOuter!: THREE.Mesh;
 
   // Entity 3D rigs
   private hero!: HeroRig3D;
@@ -610,6 +629,74 @@ export class GraphicRenderer {
     this.abyssHalo.rotation.x = Math.PI / 2;
     this.abyssHalo.position.set(1100, -180, 675);
     this.abyssGroup.add(this.abyssHalo);
+
+    // Procedural 16-fold DMT Chrysanthemum Mandala suspended beneath the arena!
+    const makeChrysanthemumTex = (variant: 'inner' | 'outer') => {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const g = c.getContext('2d')!;
+      g.translate(256, 256);
+      const petals = variant === 'inner' ? 16 : 24;
+      for (let ring = 0; ring < 3; ring++) {
+        const rad = variant === 'inner' ? 85 + ring * 68 : 120 + ring * 58;
+        const pLen = variant === 'inner' ? 46 + ring * 10 : 38 + ring * 8;
+        g.strokeStyle =
+          ring === 0 ? '#ffd54f' : ring === 1 ? '#2ef2ff' : '#ff4fd8';
+        g.lineWidth = variant === 'inner' ? 2.8 : 2.2;
+        g.beginPath();
+        g.arc(0, 0, rad, 0, Math.PI * 2);
+        g.stroke();
+
+        for (let i = 0; i < petals; i++) {
+          const a = (i / petals) * Math.PI * 2;
+          g.save();
+          g.rotate(a);
+          g.beginPath();
+          g.moveTo(rad - pLen * 0.45, 0);
+          g.quadraticCurveTo(rad, pLen * 0.48, rad + pLen * 0.55, 0);
+          g.quadraticCurveTo(rad, -pLen * 0.48, rad - pLen * 0.45, 0);
+          g.fillStyle =
+            (i + ring) % 3 === 0
+              ? 'rgba(255, 213, 79, 0.22)'
+              : (i + ring) % 3 === 1
+                ? 'rgba(46, 242, 255, 0.18)'
+                : 'rgba(255, 79, 216, 0.18)';
+          g.fill();
+          g.stroke();
+          g.restore();
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    };
+
+    const innerMat = new THREE.MeshBasicMaterial({
+      map: makeChrysanthemumTex('inner'),
+      transparent: true,
+      opacity: 0.05,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.chrysanthemumInner = new THREE.Mesh(new THREE.PlaneGeometry(1550, 1550), innerMat);
+    this.chrysanthemumInner.rotation.x = -Math.PI / 2;
+    this.chrysanthemumInner.position.set(1100, -140, 675);
+    this.abyssGroup.add(this.chrysanthemumInner);
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      map: makeChrysanthemumTex('outer'),
+      transparent: true,
+      opacity: 0.03,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.chrysanthemumOuter = new THREE.Mesh(new THREE.PlaneGeometry(2350, 2350), outerMat);
+    this.chrysanthemumOuter.rotation.x = -Math.PI / 2;
+    this.chrysanthemumOuter.position.set(1100, -210, 675);
+    this.abyssGroup.add(this.chrysanthemumOuter);
 
     // Floating Mantis Observation Booths overlooking the abyss perimeter!
     const boothSpecs: Array<[number, number, number, number]> = [
@@ -1109,21 +1196,24 @@ export class GraphicRenderer {
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     this.hero.body.rotation.y += yawDiff * Math.min(1, dt * 16);
 
-    // Real 2-joint stride with athletic knee bend & heel kick!
-    const sSin = moving ? Math.sin(p.runPhase) : 0;
-    const sCos = moving ? Math.cos(p.runPhase) : 0;
-    this.hero.leftHip.rotation.x = sSin * 0.72;
-    this.hero.leftKnee.rotation.x = moving ? Math.max(0.08, -sCos * 0.95) : 0.14;
-    this.hero.rightHip.rotation.x = -sSin * 0.72;
-    this.hero.rightKnee.rotation.x = moving ? Math.max(0.08, sCos * 0.95) : 0.14;
+    // Real 2-joint stride with athletic knee bend & airborne jump tuck!
+    const airborne = p.jumpZ > 2;
+    const dashBoost = airborne ? 1 : 0;
+    const sSin = moving && !airborne ? Math.sin(p.runPhase) : 0;
+    const sCos = moving && !airborne ? Math.cos(p.runPhase) : 0;
+    this.hero.leftHip.rotation.x = airborne ? -0.58 : sSin * 0.72;
+    this.hero.leftKnee.rotation.x = airborne ? 0.95 : moving ? Math.max(0.08, -sCos * 0.95) : 0.14;
+    this.hero.rightHip.rotation.x = airborne ? 0.35 : -sSin * 0.72;
+    this.hero.rightKnee.rotation.x = airborne ? 0.85 : moving ? Math.max(0.08, sCos * 0.95) : 0.14;
 
-    // Fluid hover-bounce + forward lean + dash stretch!
-    const dashBoost = p.dashTimer > 0 ? 1 : 0;
-    this.hero.body.position.y = moving
-      ? Math.abs(sCos) * 4.2 + dashBoost * 4
-      : Math.sin(snap.time * 3.4) * 1.8;
-    const targetPitch = dashBoost ? 0.42 : moving ? 0.24 : 0.04;
+    // Fluid hover-bounce + real 3D parabolic jump height!
+    const baseBob = moving && !airborne ? Math.abs(sCos) * 4.2 : airborne ? 0 : Math.sin(snap.time * 3.4) * 1.8;
+    this.hero.body.position.y = baseBob + p.jumpZ;
+    const targetPitch = airborne ? 0.32 : moving ? 0.24 : 0.04;
     this.hero.body.rotation.x += (targetPitch - this.hero.body.rotation.x) * Math.min(1, dt * 12);
+    // Shrink ground shadow/ring smoothly while airborne so 3D height reads clearly!
+    const shadowScale = Math.max(0.52, 1.0 - (p.jumpZ / 130));
+    this.hero.footGlow.scale.set(shadowScale, shadowScale, 1);
     // Subtle lateral banking into turns
     const bank = Math.max(-0.22, Math.min(0.22, -yawDiff * 0.35));
     this.hero.body.rotation.z += (bank - this.hero.body.rotation.z) * Math.min(1, dt * 10);
@@ -1194,26 +1284,48 @@ export class GraphicRenderer {
     }
     this.hero.footGlow.rotation.z = snap.time * (egoReady ? 4.2 : 1.4);
 
-    // Smoothly cross-fade sky, fog, and hemisphere light across Baseline -> Crossing -> Breakthrough (~0.9s)
+    // Smoothly cross-fade sky, fog, and lighting:
+    // Baseline (Waiting Room teal) -> Crossing (Chrysanthemum blooming) -> Breakthrough (Jewel-indigo & Cathedral Gold!)
     const targetBlend =
       snap.phase === 'breakthrough'
         ? 1.0
         : snap.phase === 'crossing'
-        ? 0.28 + Math.max(0, Math.min(1, (snap.threshold - 35) / 40)) * 0.42
+        ? 0.28 + Math.max(0, Math.min(1, (snap.threshold - 35) / 40)) * 0.48
         : 0.0;
     const blendStep = 1 - Math.exp(-dt * 2.4);
     this.hyperBlend += (targetBlend - this.hyperBlend) * blendStep;
     const hb = this.hyperBlend;
 
-    this.bgColorScratch.setHex(0x0d1b2a).lerp(new THREE.Color(0x0f0421), hb);
+    this.bgColorScratch.setHex(0x0d1b2a).lerp(new THREE.Color(0x1b0c3b), hb);
     (this.scene.background as THREE.Color).copy(this.bgColorScratch);
-    this.fogColorScratch.setHex(0x0f2234).lerp(new THREE.Color(0x180732), hb);
+    this.fogColorScratch.setHex(0x0f2234).lerp(new THREE.Color(0x281352), hb);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.fogColorScratch);
     }
-    this.hemiLight.color.setHex(0xc2f0ff).lerp(new THREE.Color(0xff7ad9), hb);
-    this.hemiLight.groundColor.setHex(0x0c1b29).lerp(new THREE.Color(0x1a0630), hb);
-    this.dirLight.color.setHex(0xeef8ff).lerp(new THREE.Color(0xffe4b8), hb);
+    this.hemiLight.color.setHex(0xc2f0ff).lerp(new THREE.Color(0xffe09a), hb);
+    this.hemiLight.groundColor.setHex(0x0c1b29).lerp(new THREE.Color(0x2a0f4d), hb);
+    this.dirLight.color.setHex(0xeef8ff).lerp(new THREE.Color(0xfff3cc), hb);
+
+    if (this.vignettePass) {
+      this.vignettePass.uniforms.uHyper.value = hb;
+      this.vignettePass.uniforms.uTime.value = snap.time;
+    }
+
+    // Animate the 3D Chrysanthemum Mandala unfolding beneath the arena!
+    if (this.chrysanthemumInner && this.chrysanthemumOuter) {
+      const spinSpd = 0.08 + hb * 0.26;
+      this.chrysanthemumInner.rotation.z = snap.time * spinSpd;
+      this.chrysanthemumOuter.rotation.z = -snap.time * spinSpd * 0.65;
+      const breathe = 1.0 + Math.sin(snap.time * 1.4) * (0.02 + hb * 0.04);
+      this.chrysanthemumInner.scale.set(breathe, breathe, 1);
+      (this.chrysanthemumInner.material as THREE.MeshBasicMaterial).opacity = 0.04 + hb * 0.62;
+      (this.chrysanthemumOuter.material as THREE.MeshBasicMaterial).opacity = 0.02 + hb * 0.42;
+    }
+    if (this.sporePoints) {
+      (this.sporePoints.material as THREE.PointsMaterial).color
+        .setHex(0x7ef9ff)
+        .lerp(new THREE.Color(0xffe066), hb);
+    }
 
     // Hero "EGO DEATH READY" pulsing ground mandala ring at 100% Threshold!
     if (egoReady) {
@@ -2012,6 +2124,58 @@ export class GraphicRenderer {
           ctx.fillText('★ ELITE', sp.x, badgeY);
           ctx.restore();
         }
+      }
+
+      // Crisp attack telegraph warning (! badge + ground aim arrow/ring) whenever ANY enemy winds up!
+      if (e.telegraph > 0.05 && e.staggerTimer <= 0) {
+        const t = Math.min(1, e.telegraph);
+        const pulse = 0.88 + Math.sin(snap.time * 28) * 0.14;
+        const warnCol = t > 0.72 ? '#ff2a55' : '#ffd500';
+
+        // Ground warning circle + directional aim preview arrow
+        const gp = this.worldToScreen(e.x, 3, e.y);
+        const aimLen = e.kind === 'hound' || e.kind === 'stalker' ? 140 : 88;
+        const ap = this.worldToScreen(
+          e.x + Math.cos(e.telegraphAngle) * aimLen,
+          3,
+          e.y + Math.sin(e.telegraphAngle) * aimLen
+        );
+        ctx.save();
+        ctx.strokeStyle = warnCol;
+        ctx.lineWidth = 2.6;
+        ctx.globalAlpha = 0.35 + t * 0.55;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(gp.x, gp.y);
+        ctx.lineTo(ap.x, ap.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.ellipse(gp.x, gp.y, (e.r + 12) * (1.25 - t * 0.35), (e.r + 12) * 0.58 * (1.25 - t * 0.35), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Bold pulsing "!" warning diamond right above the enemy
+        const wy = sp.y - (e.armor > 0 ? 38 : 30);
+        const sz = (9 + t * 4) * pulse;
+        ctx.globalAlpha = 1;
+        ctx.translate(sp.x, wy);
+        ctx.fillStyle = warnCol;
+        ctx.strokeStyle = '#07060d';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(0, -sz);
+        ctx.lineTo(sz * 0.85, 0);
+        ctx.lineTo(0, sz);
+        ctx.lineTo(-sz * 0.85, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#07060d';
+        ctx.font = '900 12px "Liberation Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('!', 0, 0.5);
+        ctx.restore();
       }
 
       if (e.tags > 0) {

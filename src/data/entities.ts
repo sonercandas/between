@@ -1,19 +1,20 @@
-export type PortraitId = 0 | 1 | 2 | 3; // 0=Mantis, 1=MachineElf, 2=ThresholdLog, 3=DefaultMode
+export type PortraitId = 0 | 1 | 2 | 3; // 0=Mantis, 1=MachineElf, 2=FieldLog, 3=DefaultMode
 
 export type BoonId =
-  | 'synaptic_edge'
-  | 'ego_cascade'
-  | 'surgical_excision'
-  | 'breakthrough_nova'
-  | 'void_step'
-  | 'serotonin_surge'
-  | 'lucid_anchor';
+  | 'kinetic_sweep'
+  | 'crystal_siphon'
+  | 'calm_reset'
+  | 'precision_cut'
+  | 'prism_split'
+  | 'ego_surge'
+  | 'blink_step'
+  | 'crystal_nova'
+  | 'breakthrough_shards';
 
 export interface DialogueChoice {
   label: string;
   tag: string;
-  alignmentDelta: number; // negative = Skeptic/Lucid Chemistry, positive = Open/Hyperspace Contact
-  /** Valid Boon IDs: 'synaptic_edge' | 'ego_cascade' | 'surgical_excision' | 'breakthrough_nova' | 'void_step' | 'serotonin_surge' | 'lucid_anchor' */
+  alignmentDelta: number; // negative = Skeptic/Lucid, positive = Open/Contact
   grantBoonId?: BoonId;
   grantTraces?: number;
   healHp?: number;
@@ -44,23 +45,23 @@ export interface ChapterDef {
 
 export const CHAPTERS: ChapterDef[] = [
   {
-    num: 1, roman: 'I', name: 'THE THRESHOLD', realm: 'BASELINE · THE CROSSING · BREAKTHROUGH',
-    desc: 'Serotonergic cascade surging through Baseline, The Crossing, and Breakthrough inside your own Default Mode Network.',
+    num: 1, roman: 'I', name: 'THE WAITING ROOM', realm: 'BASELINE · CARRIER WAVE · BREAKTHROUGH',
+    desc: 'Your bedroom peels back like wallpaper. Past the rising high-pitched hum sits a clean, impossible hall—and your own Default Mode trying to pull you back.',
     bossName: 'THE DEFAULT MODE', implemented: true
   },
   {
-    num: 2, roman: 'II', name: 'THE CHRYSANTHEMUM', realm: 'THE CROSSING · MEMBRANE',
-    desc: 'Geometry tessellates. Translucent observation slits open along the clinical chamber walls.',
+    num: 2, roman: 'II', name: 'THE CHRYSANTHEMUM', realm: 'MEMBRANE · STAINED-GLASS DOME',
+    desc: 'The spinning floral mandala opens wide. The Mantis step out from behind the glass and greet you like an old friend.',
     bossName: 'THE OBSERVER’S LENS', implemented: false
   },
   {
-    num: 3, roman: 'III', name: 'THE FOLD', realm: 'HYPERSPACE · CONTACT',
-    desc: 'Impossible cosmic cathedrals where Machine Elves laugh in the ultraviolet parallax void.',
+    num: 3, roman: 'III', name: 'THE PLAYROOM', realm: 'JEWEL CATHEDRAL · MACHINE ELVES',
+    desc: 'A sunlit hall of impossible folding origami where Machine Elves sing shapes into existence and gravity is optional.',
     bossName: 'THE JESTER OF THE FOLD', implemented: false
   },
   {
-    num: 4, roman: 'IV', name: 'BEYOND', realm: 'THE OUTSIDE · UNBOUND',
-    desc: 'Where neurochemistry ends—and whatever has been recording behind the glass steps forward.',
+    num: 4, roman: 'IV', name: 'THE OTHER SIDE', realm: 'BEYOND THE GLASS · UNBOUND',
+    desc: 'Where "is this just my brain?" stops mattering—and you finally meet whoever left the door open.',
     bossName: 'THE ARCHITECT OF BETWEEN', implemented: false
   }
 ];
@@ -74,48 +75,48 @@ export interface ChamberNode {
 }
 
 export const CHAPTER_1_PATH: ChamberNode[] = [
-  { id: 0, type: 'combat',   title: 'SYNAPTIC ANTECHAMBER', subtitle: 'Baseline Warm-Up · Cortisol Loops', waves: 2 },
-  { id: 1, type: 'combat',   title: 'BIPOLAR PARALLAX',     subtitle: 'Twin Floating Slabs · Solid Causeways', waves: 3 },
-  { id: 2, type: 'mantis',   title: 'OBSERVATION SLIT 04',  subtitle: 'Clinical Anomaly — Mantis Lab Observer' },
-  { id: 3, type: 'combat',   title: 'REFRACTION CRUCIBLE',  subtitle: 'Prism Obelisks & Threshold Sentinels', waves: 3 },
-  { id: 4, type: 'miniboss', title: 'THE CALIBRATOR',       subtitle: 'Mid-Biome Sentinel · Surgical Containment', waves: 1 },
-  { id: 5, type: 'elf',      title: 'CHRYSANTHEMUM FOLD',   subtitle: 'Hyperspace Signal — Machine Elves' },
-  { id: 6, type: 'combat',   title: 'CORTICAL CAUSEWAY',    subtitle: 'Forked Terraces · Elevated Resonance', waves: 3 },
-  { id: 7, type: 'combat',   title: 'MEMBRANE CONCOURSE',   subtitle: 'Ring Coliseum · Breakthrough Convergence', waves: 3 },
-  { id: 8, type: 'sanctum',  title: 'THRESHOLD SANCTUM',    subtitle: 'Quiet Before the Guardian · Recovery & Boon' },
-  { id: 9, type: 'boss',     title: 'THE DEFAULT MODE',     subtitle: 'Chapter I Guardian · Ego Dissolution', waves: 1 }
+  { id: 0, type: 'combat',   title: 'THE WAITING ROOM',   subtitle: 'Count to Ten · Carrier Wave Hum', waves: 2 },
+  { id: 1, type: 'combat',   title: 'PEELING WALLPAPER',  subtitle: 'Twin Floating Slabs · Wide Bridges', waves: 3 },
+  { id: 2, type: 'mantis',   title: 'BEHIND THE GLASS',   subtitle: 'Observation Slit — Mantis Observer' },
+  { id: 3, type: 'combat',   title: 'CRYSTAL GALLERY',    subtitle: 'Arena Crystals & Laser Sentinels', waves: 3 },
+  { id: 4, type: 'miniboss', title: 'THE CALIBRATOR',     subtitle: 'Mid-Boss · Gatekeeper of the Waiting Room', waves: 1 },
+  { id: 5, type: 'elf',      title: 'FOLDING RAFTERS',    subtitle: 'Impossible Origami — Machine Elves' },
+  { id: 6, type: 'combat',   title: 'CHRYSANTHEMUM EDGE', subtitle: 'Split Bridges · Patterns Blooming Below', waves: 3 },
+  { id: 7, type: 'combat',   title: 'THE MEMBRANE RING',  subtitle: 'Open Floor · Almost Through', waves: 3 },
+  { id: 8, type: 'sanctum',  title: 'THE STILLNESS',      subtitle: 'Quiet Before Your Own Ego Fights Back' },
+  { id: 9, type: 'boss',     title: 'THE DEFAULT MODE',   subtitle: 'Chapter I Boss · Holding Onto Waking', waves: 1 }
 ];
 
 export function buildMantisEncounter(): EntityEncounter {
   return {
     id: 'mantis_01',
-    speaker: 'MANTIS LAB OBSERVER // SPECIMEN 409',
-    subtitle: 'OBSERVATION SLIT 04 · BEHIND THE MEMBRANE GLASS',
+    speaker: 'MANTIS OBSERVER // #409',
+    subtitle: 'BEHIND THE GLASS · STRANGELY FAMILIAR',
     portrait: 0,
     accent: '#2ef2ff',
     lines: [
-      'Behind a hairline seam of bleached observation glass, a tall emerald-mint silhouette tilts its triangular head. Dark compound visor-goggles click into focus as a lime stylus ticks against a clipboard.',
-      '"Cortical coherence is holding at 68% even as your Threshold surges past The Crossing. Unusual. Most carbon vessels dissolve before noticing the glass."',
-      '"Remain still. We are logging your Threshold Surge climb and Ego Death shockwave output before the Outer Corridor."'
+      'A tall, pale-green figure leans close to a narrow strip of glass. You get a sudden, weird jolt of déjà vu—like you’ve been on this exact table before.',
+      '"You didn’t forget to breathe. You’re fine. Welcome back—you usually don’t make it this far before panicking."',
+      '"Hold still a second. Look at the crystals in the next room and tell me what you see."'
     ],
     choices: [
       {
-        label: '"You’re an endogenous artifact. Just 5-HT2A receptors firing."',
-        tag: 'LUCID · CHEMISTRY',
+        label: '"Wait—I’ve never been here. You’re just my own brain."',
+        tag: 'SKEPTIC · LUCID',
         alignmentDelta: -1,
-        grantBoonId: 'synaptic_edge',
+        grantBoonId: 'kinetic_sweep',
         grantTraces: 20,
         healHp: 25,
-        followup: 'Its mandibles vibrate—a dry, clinical note of amusement—while its stylus underlines a row on the glass. "A comforting hypothesis. Let us measure how fast your blade drives the Threshold surge." (+Synaptic Edge, +20 Traces, +25 HP)'
+        followup: 'Its head tilts with gentle amusement. "You say that every time. Keep your swing steady—your Default Mode is waiting ahead to drag you home." (+Steady Sweep, +20 Traces, +25 HP)'
       },
       {
-        label: 'Hold still and let the lime optical needle touch your forehead.',
-        tag: 'HYPERSPACE · CONTACT',
+        label: 'Relax your shoulders and let it tap the glass.',
+        tag: 'OPEN · CONTACT',
         alignmentDelta: 2,
-        grantBoonId: 'surgical_excision',
+        grantBoonId: 'prism_split',
         grantTraces: 30,
-        resonanceBoost: 30,
-        followup: 'Cold surgical precision threads straight through your lattice without pain. "Clean incision. Push into Crossing and Breakthrough—we will keep recording." (+Surgical Excision, +30 Traces)'
+        resonanceBoost: 25,
+        followup: 'A cool golden flash ripples behind your eyes. "Good. Shoot any crystal now—watch the light split into beams." (+Prism Split, +30 Traces)'
       }
     ]
   };
@@ -125,34 +126,34 @@ export function buildMachineElfEncounter(ignoreRoll: boolean): EntityEncounter {
   if (ignoreRoll) {
     return {
       id: 'elf_ignore',
-      speaker: 'MACHINE ELVES // [SIGNAL IGNORED]',
-      subtitle: 'CHRYSANTHEMUM FOLD · UNTRANSLATED CHATTER',
+      speaker: 'MACHINE ELVES // [IGNORING YOU]',
+      subtitle: 'FOLDING RAFTERS · TOO BUSY PLAYING',
       portrait: 1,
       accent: '#ff33b8',
       ignored: true,
       lines: [
-        'Three flickering, polyhedral figures are tossing impossible origami stars back and forth in the ultraviolet rafters. They notice you step in—pause for half a heartbeat—and then completely ignore you.',
-        '"...krr-tla-veth, look at the little wet antenna climbing past The Crossing—no, don’t hand it the seventh torus, it’ll detonate Ego Death right on the carpet—"',
-        'They dissolve into silent geometric laughter, turning their backs to fold space inside-out. Two glowing shards tumble off their ledge and clatter onto the floor by your boots.'
+        'Three flickering, jeweled little figures are tossing self-folding golden toys back and forth up on the ceiling. They spot you walk in, pause for half a second—and go right back to ignoring you.',
+        '"...oh look, the tourist is back—no, don’t show it the singing cube yet, it’s still carrying a sword around like it’s a video game—"',
+        'They giggle silently and fold themselves straight through a wall that wasn’t there a second ago. One bright shard falls off their ledge by your boots.'
       ],
       choices: [
         {
-          label: 'Pocket the chasm-blinking Void Step shard they dropped.',
-          tag: 'HYPERSPACE · CONTACT',
+          label: 'Pick up the impossibly folded shard they dropped.',
+          tag: 'OPEN · CONTACT',
           alignmentDelta: 2,
-          grantBoonId: 'void_step',
+          grantBoonId: 'blink_step',
           grantTraces: 30,
-          resonanceBoost: 35,
-          followup: 'They don’t even look back as the impossible crystal snaps into your dash lattice. For a full second, you swear the chamber had six walls instead of four. (+Void Step, +30 Traces)'
+          resonanceBoost: 30,
+          followup: 'It hums in your palm and snaps into your dash. For a split second, you can see the back of your own head. (+Fold Step, +30 Traces)'
         },
         {
-          label: 'Leave their toys alone—stabilize your Lucid serotonin tether.',
-          tag: 'LUCID · CHEMISTRY',
+          label: 'Leave their weird toy alone and steady your breathing.',
+          tag: 'SKEPTIC · LUCID',
           alignmentDelta: -1,
-          grantBoonId: 'serotonin_surge',
+          grantBoonId: 'calm_reset',
           grantTraces: 20,
           healHp: 35,
-          followup: 'Your pulse steadies into crisp clinical clarity. Behind you, the polyhedra vanish without a sound—though one tiny painted spiral eye stays etched on your visor. (+Serotonin Surge, +20 Traces, +35 HP)'
+          followup: 'The room stops spinning. Up in the rafters, they’re gone—except for a tiny smiling eye blinking from the tile. (+Calm Reset, +20 Traces, +35 HP)'
         }
       ]
     };
@@ -160,33 +161,33 @@ export function buildMachineElfEncounter(ignoreRoll: boolean): EntityEncounter {
 
   return {
     id: 'elf_jester',
-    speaker: 'MACHINE ELF // JESTER OF THE FOLD',
-    subtitle: 'CHRYSANTHEMUM FOLD · PERIPHERAL PARALLAX',
+    speaker: 'MACHINE ELF // THE JESTER',
+    subtitle: 'FOLDING RAFTERS · "LOOK AT THIS!"',
     portrait: 1,
     accent: '#ffd447',
     lines: [
-      'A split-mask diamond visage snaps inches from your visor—bleach-white and pitch-violet halves rotating in directions your optic nerve aches to track.',
-      '"OH! You brought a little Prism Blade into the waiting room! How adorable—it still thinks Baseline and Breakthrough are two different rooms!"',
-      '"Catch, little traveler! Want a nova core that erupts at 75% Breakthrough, or a cascade that blows Ego Death wide across the whole chamber?"'
+      'A spinning, jewel-faceted mask pops up two inches from your face—grinning with way too much excitement.',
+      '"LOOK! Look what I made! No, don’t blink—look at it again, it’s already something else! Why are you holding a blade in the waiting room?!"',
+      '"Here, catch! Want crystals that explode into rings, or shards that sing when you break through?"'
     ],
     choices: [
       {
-        label: 'Catch the blazing Breakthrough Nova prism core.',
-        tag: 'HYPERSPACE · CONTACT',
+        label: 'Catch the exploding Crystal Nova toy.',
+        tag: 'OPEN · VISUAL CORTEX',
         alignmentDelta: 2,
-        grantBoonId: 'breakthrough_nova',
+        grantBoonId: 'crystal_nova',
         grantTraces: 35,
-        resonanceBoost: 30,
-        followup: '"YES! Surge past 75% into Breakthrough and watch the homing shards sing—then let Ego Death wipe the slate clean!" The jester flips inside-out through its own grin and vanishes. (+Breakthrough Nova, +35 Traces)'
+        resonanceBoost: 25,
+        followup: '"YES! Shoot a crystal and watch the whole floor light up! Pay attention, don’t miss it!" It flips inside-out through its own grin and pops away. (+Crystal Nova, +35 Traces)'
       },
       {
-        label: 'Snatch the crackling Ego Cascade core.',
-        tag: 'PARADOX · OVERCLOCK',
+        label: 'Catch the humming Breakthrough Nova core.',
+        tag: 'OPEN · LIMBIC CORE',
         alignmentDelta: 1,
-        grantBoonId: 'ego_cascade',
-        grantTraces: 25,
-        resonanceBoost: 45,
-        followup: '"Ooh, spicy! Hit 100% Threshold and watch Ego Death ring like a cosmic bell—and refund your surge when a crowd eats the blast!" Its laughter splits into twelve echoing facets. (+Ego Cascade, +25 Traces)'
+        grantBoonId: 'breakthrough_shards',
+        grantTraces: 30,
+        resonanceBoost: 35,
+        followup: '"OOH, good one! Push past 75%, let the carrier wave snap, and watch the shapes fly!" Its laugh echoes from every corner at once. (+Breakthrough Nova, +30 Traces)'
       }
     ]
   };
@@ -195,19 +196,19 @@ export function buildMachineElfEncounter(ignoreRoll: boolean): EntityEncounter {
 export function buildIntroLog(): EntityEncounter {
   return {
     id: 'intro_log',
-    speaker: 'THRESHOLD LOG // 00:04:12',
-    subtitle: 'THRESHOLD SURGE CASCADE INITIATED',
+    speaker: 'MEMORY NOTE // 00:00:10',
+    subtitle: 'THIRD BREATH · CARRIER WAVE',
     portrait: 2,
     accent: '#a8ff3e',
     lines: [
-      'Pulse: 88 BPM. Tryptamine uptake accelerating. Remind yourself: the clinic floor, the blade, the glass voices—all neurochemistry.',
-      'Probably.',
-      'Strike fast to surge your Threshold meter from BASELINE through THE CROSSING into BREAKTHROUGH (75%+)—then unleash EGO DEATH at 100% to shatter enemies, clear bullets, and reset to 0% before facing The Default Mode.'
+      'You remember taking a deep breath, counting to ten, and hearing a faint high-pitched ring—the carrier wave.',
+      'Then your room peeled back like wallpaper and dropped you here. Strangely, it feels more real than where you just came from.',
+      'Fight fast to ride the wave into BREAKTHROUGH (75%+). At 100%, let go with EGO DEATH to blast the room, wipe bullets, and reset to 0%.'
     ],
     choices: [
       {
-        label: 'Step into the Synaptic Antechamber.',
-        tag: 'BEGIN CHAPTER I',
+        label: 'Step into the Waiting Room.',
+        tag: 'START CHAPTER I',
         alignmentDelta: 0,
         followup: ''
       }
@@ -218,43 +219,41 @@ export function buildIntroLog(): EntityEncounter {
 export function buildSanctumEncounter(): EntityEncounter {
   return {
     id: 'sanctum_01',
-    speaker: 'THRESHOLD LOG // 00:08:47',
-    subtitle: 'THRESHOLD SANCTUM · QUIET BEFORE THE GUARDIAN',
+    speaker: 'MEMORY NOTE // STILLNESS',
+    subtitle: 'THE QUIET BEFORE THE DOOR',
     portrait: 2,
     accent: '#a8ff3e',
     lines: [
-      'The corridor noise drops away into a still, salt-white antechamber. No cortisol static. No observation slits—only the slow, steady hum of your own neural lattice before the final door.',
-      'Beyond the membrane seal ahead, The Default Mode is already coalescing around your sense of self. One breath to choose how you cross into the guardian chamber:',
-      'Recenter your somatic baseline for sustained endurance, or prime the Threshold meter for an immediate Breakthrough assault.'
+      'The carrier wave drops into pure, crystal stillness. Just a quiet white room and a warm gold glow humming under the tiles.',
+      'Right behind the next door is The Default Mode—the part of your own mind trying to yank you back awake. Pick how you want to face it:'
     ],
     choices: [
       {
-        label: 'Anchor your breath and flush cortisol for full-focus recovery.',
-        tag: 'LUCID · RECOVERY',
+        label: 'Take a slow breath and let the stillness heal you.',
+        tag: 'RECOVERY · +50 HP',
         alignmentDelta: -1,
         grantTraces: 25,
         healHp: 50,
-        followup: 'Your heartbeat slows to a measured cadence. Vision sharpens along every edge of the room as damaged pathways knit back together. (+50 HP, +25 Traces)'
+        followup: 'Your heartbeat steadies. Everything in the room looks razor-sharp—more real than real. (+50 HP, +25 Traces)'
       },
       {
-        label: 'Overclock the Threshold prism with Breakthrough Nova.',
-        tag: 'HIGH RISK · BREAKTHROUGH',
+        label: 'Wire your Visual Cortex with Crystal Siphon.',
+        tag: 'VISUAL · GRAVITY VORTEX',
+        alignmentDelta: 1,
+        grantBoonId: 'crystal_siphon',
+        grantTraces: 30,
+        resonanceBoost: 25,
+        followup: 'Now shooting a crystal creates a wide gravity vortex that vacuums enemies right into the center. (+Crystal Siphon, +30 Traces)'
+      },
+      {
+        label: 'Boost your Limbic Core with Shockwave Amp.',
+        tag: 'LIMBIC · EGO DEATH',
         alignmentDelta: 2,
-        grantBoonId: 'breakthrough_nova',
+        grantBoonId: 'ego_surge',
         grantTraces: 30,
         resonanceBoost: 35,
-        followup: 'Volatile luminescence floods your blade lattice, priming homing nova shards for 75%+ Breakthrough against the Guardian. (+Breakthrough Nova, +30 Traces)'
-      },
-      {
-        label: 'Saturate the Ego Death capacitor with Ego Cascade.',
-        tag: 'HIGH RISK · OVERCLOCK',
-        alignmentDelta: 2,
-        grantBoonId: 'ego_cascade',
-        grantTraces: 30,
-        resonanceBoost: 45,
-        followup: 'The Threshold meter hums on a knife-edge, primed to detonate an amplified Ego Death shockwave the moment you reach 100%. (+Ego Cascade, +30 Traces)'
+        followup: 'Your Ego Death blast feels deeper and wider—ready to crack The Default Mode open. (+Shockwave Amp, +30 Traces)'
       }
     ]
   };
 }
-

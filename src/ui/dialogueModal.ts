@@ -3,13 +3,15 @@ import { audio, VoiceKind } from '../audio/synth';
 import { getPortraitSvg } from './comicPortraits';
 
 const BOON_TITLES: Record<string, string> = {
-  synaptic_edge: 'SYNAPTIC EDGE',
-  ego_cascade: 'EGO CASCADE',
-  surgical_excision: 'SURGICAL EXCISION',
-  breakthrough_nova: 'BREAKTHROUGH NOVA',
-  void_step: 'VOID STEP',
-  serotonin_surge: 'SEROTONIN SURGE',
-  lucid_anchor: 'LUCID ANCHOR',
+  kinetic_sweep: 'STEADY SWEEP',
+  crystal_siphon: 'CRYSTAL SIPHON',
+  calm_reset: 'CALM RESET',
+  precision_cut: 'CLEAN CUT',
+  prism_split: 'PRISM SPLIT',
+  ego_surge: 'SHOCKWAVE AMP',
+  blink_step: 'FOLD STEP',
+  crystal_nova: 'CRYSTAL NOVA',
+  breakthrough_shards: 'BREAKTHROUGH NOVA',
 };
 
 function formatBoonName(id: string): string {
