@@ -3,6 +3,8 @@ import { audio } from '../audio/synth';
 import {
   ACTION_ORGANS,
   CompoundFamily,
+  ENTITY_BOONS,
+  EntityBoonId,
   MAX_ORGAN_SLOTS,
   MAX_SET_SETTING_SLOTS,
   ORGAN_IDS,
@@ -25,6 +27,7 @@ export interface NeuroLabController {
   open: (build: RunBuild, weaponId: WeaponId) => void;
   close: () => void;
   toggleDrawer: () => void;
+  isDrawerVisible: () => boolean;
   updateHudMetrics: (hud: HudState) => void;
   isOpen: () => boolean;
 }
@@ -52,7 +55,7 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
   let active = false;
   let collapsed = false;
   let buildRef: RunBuild | null = null;
-  let currentWeapon: WeaponId = 'blade';
+  let currentWeapon: WeaponId = 'scythe';
   const targetOpts: SandboxTargetOptions = {
     armored: false,
     cluster: false,
@@ -97,6 +100,7 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
 
   function syncVisibility(): void {
     if (!toggleBtn || !drawerEl) return;
+    document.body.classList.toggle('neurolab-open', active && !collapsed);
     if (!active) {
       toggleBtn.classList.add('hidden');
       drawerEl.classList.add('hidden');
@@ -196,6 +200,19 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
       `;
     }).join('');
 
+    const blessingsHtml = ENTITY_BOONS.map((b) => {
+      const rank = build.entityBoons?.[b.id] ?? 0;
+      return `
+        <button type="button" class="nlab-relic-card ${rank > 0 ? 'owned' : ''}" data-action="toggle-blessing" data-blessing="${b.id}" style="--rel-accent:${b.accent}">
+          <div class="nlab-rel-head">
+            <span>${b.symbol} ${esc(b.name)}</span>
+            <span class="nlab-rel-cat">${rank > 0 ? `RANK ${rank}` : b.patron.toUpperCase()}</span>
+          </div>
+          <div class="nlab-rel-desc">${esc(b.effectPerStack)}</div>
+        </button>
+      `;
+    }).join('');
+
     const weaponBtns = WEAPONS.map(
       (w) =>
         `<button type="button" class="nlab-pill ${currentWeapon === w.id ? 'active' : ''}" data-action="set-weapon" data-weapon="${w.id}">${w.name}</button>`
@@ -261,6 +278,14 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
           </div>
           <div class="nlab-relic-grid">${relicsHtml}</div>
         </div>
+
+        <div>
+          <div class="nlab-sec-hdr">
+            <span>MANTIS &amp; MACHINE ELF BLESSINGS</span>
+            <span style="color:#ff33b8">CLICK TO STACK (0–3)</span>
+          </div>
+          <div class="nlab-relic-grid">${blessingsHtml}</div>
+        </div>
       </div>
     `;
 
@@ -321,6 +346,19 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
           }
           callbacks.onBuildChanged(buildRef);
           render();
+        } else if (action === 'toggle-blessing') {
+          const bId = btn.dataset.blessing as EntityBoonId;
+          if (!buildRef.entityBoons) buildRef.entityBoons = {};
+          const cur = buildRef.entityBoons[bId] ?? 0;
+          if (cur >= 3) {
+            delete buildRef.entityBoons[bId];
+            audio.sfxUi(false);
+          } else {
+            buildRef.entityBoons[bId] = cur + 1;
+            audio.sfxUi(true);
+          }
+          callbacks.onBuildChanged(buildRef);
+          render();
         } else if (action === 'set-weapon') {
           currentWeapon = btn.dataset.weapon as WeaponId;
           audio.sfxWeaponEquip();
@@ -350,6 +388,7 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
             buildRef.organs[id] = { slots: [], potencyBonus: 0, dmtSeal: null };
           }
           buildRef.items = [];
+          buildRef.entityBoons = {};
           audio.sfxUi(false);
           callbacks.onBuildChanged(buildRef);
           render();
@@ -376,6 +415,9 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
       if (!active) return;
       collapsed = !collapsed;
       syncVisibility();
+    },
+    isDrawerVisible() {
+      return active && !collapsed;
     },
     updateHudMetrics(hud: HudState) {
       if (!active || !drawerEl) return;

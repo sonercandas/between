@@ -34,11 +34,12 @@
       </div>
 
       <div class="hud-right">
-        <button class="zine-btn" id="btn-build" title="Inspect Active Boons">BOONS</button>
+        <button class="zine-btn" id="btn-build" title="Inspect Active Build">BUILD</button>
         <button class="zine-btn" id="btn-chapters" title="4-Chapter Roadmap">4 CHAPTERS</button>
         <button class="zine-btn" id="btn-touch" title="Toggle Touch Controls">TOUCH</button>
         <button class="zine-btn" id="btn-voice" title="Cycle Entity Audio">AUDIO: ENTITY</button>
         <button class="zine-btn" id="btn-mute" title="Mute Sound">♪</button>
+        <button class="zine-btn" id="btn-pause" title="Pause (Esc)">❚❚</button>
       </div>
     </div>
 
@@ -53,7 +54,7 @@
       <div class="loadout-strip" id="loadout-strip">
         <div class="verb-chip" id="hud-slash-chip" data-slot="slash">
           <span class="vc-key">LMB · <span class="combo-pips" id="combo-pips">●○○</span></span>
-          <span class="vc-name" id="slash-weapon-label">PRISM BLADE</span>
+          <span class="vc-name" id="slash-weapon-label">VOID SCYTHE</span>
           <span class="vc-pips" id="pips-slash"></span>
         </div>
         <div class="verb-chip" id="hud-cast-chip" data-slot="cast">
@@ -74,7 +75,7 @@
         </div>
       </div>
       <div class="controls-tip" id="hud-tip">
-        WASD MOVE · L-CLICK 3-HIT COMBO · SHIFT/RMB CAST (MAX 3) · SPACE DASH · E/Q EGO DEATH 100%
+        WASD MOVE · L-CLICK 3-HIT COMBO · SHIFT/RMB CAST (MAX 3) · SPACE DASH · E/Q EGO DEATH · ESC PAUSE
       </div>
     </div>
 
@@ -96,12 +97,12 @@
       </div>
     </div>
 
-    <!-- TITLE SCREEN (OPTION-A GRAPHIC NOVEL SPLIT: BASELINE <-> BREAKTHROUGH) -->
+    <!-- TITLE SCREEN (OPTION-A GRAPHIC NOVEL SPLIT: CARRIER WAVE <-> BREAKTHROUGH) -->
     <div class="overlay" id="title-overlay">
       <div class="title-split-bg"></div>
       <div class="title-card">
         <div class="title-top-row">
-          <span class="title-kicker">PSYCHEDELIC ACTION ROGUELIKE · 4 CHAPTERS</span>
+          <span class="title-kicker">PSYCHEDELIC ACTION ROGUELIKE · ENDLESS LOOP I</span>
           <span class="title-traces" id="title-traces">◈ 0 TRACES</span>
         </div>
         <div class="title-logo-wrap">
@@ -110,20 +111,20 @@
         </div>
         <p class="title-sub">
           Just a strange trip inside a white-room lab—or is something actually watching from behind the glass?
-          Fight fast to climb from <b>BASELINE</b> into <b>BREAKTHROUGH</b>, hit <b>100%</b> to fire <b>EGO DEATH</b>, and rewire your brain between rooms.
+          Chain hits to push from <b>CARRIER WAVE</b> into <b>BREAKTHROUGH</b>, fire <b>EGO DEATH</b>, and push deeper across escalating loops—or extract to bank bonus Traces.
         </p>
         <div class="title-pillars">
           <div class="tp-card tp-lucid">
             <b>THRESHOLD SURGE</b>
-            <span>Combos push your meter from <i>Baseline</i> → <i>Crossing</i> → <i>Breakthrough</i>. Back off to cool down and control the pace.</span>
+            <span>Combos push your meter from <i>Carrier Wave</i> → <i>Threshold</i> → <i>Breakthrough</i>. Back off to cool down and control the pace.</span>
           </div>
           <div class="tp-card tp-hyper">
-            <b>100% EGO DEATH</b>
-            <span>At <i>100%</i>, detonate a shockwave that blasts nearby foes, wipes enemy bullets, and resets you back to <i>0%</i>.</span>
+            <b>DMT SEALS &amp; EGO DEATH</b>
+            <span>Seal Organs with <i>DMT</i> after each Guardian to raise your cap (<i>33% → 66% → 100%</i>), then fire <i>Ego Death</i> to shatter bullets and foes.</span>
           </div>
           <div class="tp-card tp-entity">
-            <b>ORGANS · DMT · SET &amp; SETTING</b>
-            <span>Attach <i>Psychedelic</i>, <i>Dissociative</i> &amp; <i>Stimulant</i> to Slash/Cast/Dash, seal organs with <i>DMT</i>, and lock 5 permanent <i>Set &amp; Setting</i> relics.</span>
+            <b>ENDLESS LOOPS &amp; EXTRACTION</b>
+            <span>Slot <i>Psychedelic</i>, <i>Dissociative</i> &amp; <i>Stimulant</i> for Reactions, draft Mantis/Elf Blessings, and choose <i>Loop II+</i> or <i>Extract (+50%+)</i>.</span>
           </div>
         </div>
         <div class="title-weapon-strip" id="title-weapon-strip"></div>

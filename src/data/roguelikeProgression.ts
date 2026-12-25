@@ -913,7 +913,7 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'crystal_tuning',
     name: 'CRYSTAL TUNING',
-    desc: '+20% Crystal ricochet, Prism Split, Nova & Siphon damage per rank.',
+    desc: '+18% Crystal ricochet, Prism Split, Nova & Siphon damage per rank.',
     maxRank: 4,
     costs: [25, 55, 100, 155],
     accent: '#ffd447',
@@ -921,7 +921,7 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'phase_reflex',
     name: 'QUICK DASH',
-    desc: '-10% Dash cooldown & +0.05s Dash invulnerability per rank.',
+    desc: '-7% Dash cooldown & +0.04s Dash invulnerability per rank.',
     maxRank: 4,
     costs: [30, 65, 110, 165],
     accent: '#00e5ff',
@@ -1561,7 +1561,7 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
   const elfCubeDamage = elfGiggleRank * 65;
   const elfHyperDarts = elfHyperRank > 0 ? 4 + elfHyperRank * 2 : 0;
 
-  const weapon = getWeaponById(meta?.selectedWeapon ?? 'blade');
+  const weapon = getWeaponById(meta?.selectedWeapon ?? 'scythe');
 
   return {
     weapon,

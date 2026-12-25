@@ -115,6 +115,7 @@ export class AudioEngine {
 
   // Sequencer & atmosphere state
   private muted = false;
+  private appHidden = false;
   private schedulerTimer: number | null = null;
   private nextStepTime = 0;
   private step = 0;
@@ -138,8 +139,40 @@ export class AudioEngine {
   private activeEchoGain: GainNode | null = null;
   private tickStep = 0;
 
+  constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          this.suspendForBackground();
+        } else {
+          this.resumeFromBackground();
+        }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => this.suspendForBackground());
+    }
+  }
+
+  public suspendForBackground(): void {
+    this.appHidden = true;
+    this.stopSpeech();
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  public resumeFromBackground(): void {
+    this.appHidden = false;
+    if (this.muted || !this.ctx) return;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    this.nextStepTime = this.ctx.currentTime + 0.05;
+  }
+
   public unlock() {
-    if (this.muted) return;
+    if (this.muted || this.appHidden) return;
     if (!this.ctx) {
       const AC =
         window.AudioContext ||
@@ -571,7 +604,7 @@ export class AudioEngine {
     if (this.schedulerTimer !== null || !this.ctx) return;
     this.nextStepTime = this.ctx.currentTime + 0.05;
     this.schedulerTimer = window.setInterval(() => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running') {
+      if (this.muted || this.appHidden || !this.ctx || this.ctx.state !== 'running') {
         if (this.ctx) this.nextStepTime = this.ctx.currentTime + 0.05;
         return;
       }

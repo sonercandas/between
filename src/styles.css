@@ -107,9 +107,9 @@ html, body {
 /* ==================== TOP HUD ==================== */
 .hud-top {
   position: absolute;
-  top: 10px;
-  left: 14px;
-  right: 14px;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -328,6 +328,15 @@ body.ego-ready .thresh-text {
   white-space: nowrap;
 }
 
+#btn-mute {
+  min-width: 28px;
+  text-align: center;
+}
+
+body.neurolab-open .controls-tip {
+  display: none;
+}
+
 /* ==================== BOSS BAR ==================== */
 .boss-banner {
   position: absolute;
@@ -368,9 +377,9 @@ body.ego-ready .thresh-text {
 /* ==================== BOTTOM LOADOUT STRIP ==================== */
 .hud-bottom {
   position: absolute;
-  bottom: 10px;
-  left: 14px;
-  right: 14px;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
@@ -1195,7 +1204,7 @@ body.freq-hyperspace .verb-chip.combo-finisher .combo-pips {
 
 /* ==================== COMPACT LANDSCAPE MOBILE (e.g. 844x390) ==================== */
 @media (max-height: 450px), (max-width: 780px) {
-  .hud-top { top: 6px; left: 8px; right: 8px; }
+  .hud-top { top: max(6px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); }
   .hud-chap-strip { padding: 2px 8px 2px 3px; }
   .chap-room { font-size: 10.5px; }
   .hp-box { width: 132px; height: 20px; }
@@ -1205,7 +1214,7 @@ body.freq-hyperspace .verb-chip.combo-finisher .combo-pips {
   .sync-badge, .trace-pill { font-size: 10px; padding: 2px 7px; }
   .zine-btn { font-size: 9.5px; padding: 4px 8px; border-width: 2.5px; }
   .zine-btn.big { font-size: 11px; padding: 7px 14px; }
-  .hud-bottom { bottom: 6px; left: 8px; right: 8px; }
+  .hud-bottom { bottom: max(6px, env(safe-area-inset-bottom)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); }
   .verb-chip { min-width: 54px; padding: 3px 7px; }
   .vc-name { font-size: 10px; }
   .controls-tip { display: none; }

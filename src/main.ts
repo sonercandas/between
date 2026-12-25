@@ -101,6 +101,7 @@ const btnChapters = document.getElementById('btn-chapters')!;
 const btnTouch = document.getElementById('btn-touch')!;
 const btnVoice = document.getElementById('btn-voice')!;
 const btnMute = document.getElementById('btn-mute')!;
+const btnPause = document.getElementById('btn-pause')!;
 
 // Persistent Meta & Active Run state
 let meta: MetaSave = loadMetaSave();
@@ -114,6 +115,7 @@ let lastExtractionBonus = 0;
 let inRun = false;
 let inSandbox = false;
 let transitioning = false;
+let activeModalKind: 'none' | 'pause' | 'build' | 'chapters' | 'summary' = 'none';
 let pendingRouteBonus: 'none' | 'heal' | 'traces' | 'relic' = 'none';
 let activeChamberRewardRelic = false;
 let touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -887,9 +889,98 @@ function applyDialogueChoice(choice: DialogueChoice): void {
   }
 }
 
+function isProgressionOverlayOpen(): boolean {
+  const ids = ['boon-overlay', 'sanctuary-overlay', 'dialogue-overlay'];
+  return ids.some((id) => {
+    const el = document.getElementById(id);
+    return !!el && !el.classList.contains('hidden');
+  });
+}
+
+function closeGeneralModal(): void {
+  modalOverlay.classList.add('hidden');
+  activeModalKind = 'none';
+}
+
+function showPauseModal(): void {
+  if (!inRun) return;
+  engine.setPaused(true);
+  activeModalKind = 'pause';
+  const curNode = CHAPTER_1_PATH[pathIndex];
+  const compCount = ORGAN_IDS.reduce((acc, id) => acc + runBuild.organs[id].slots.length, 0);
+  const dmtCount = getDmtSealedCount(runBuild);
+  const chamberTel = engine.getChamberTelemetry();
+  const roomLabel = inSandbox
+    ? 'NEURO-LAB SANDBOX'
+    : `LOOP ${toRoman(loopIndex)} · ${pathIndex + 1}/${CHAPTER_1_PATH.length} (${curNode?.title ?? 'CHAMBER'})`;
+
+  modalOverlay.innerHTML = `
+    <div class="zine-modal" style="max-width:440px;">
+      <div class="zm-head">
+        <div class="zm-title">❚❚ PAUSED</div>
+        <button class="zine-btn" id="pause-close-x">✕</button>
+      </div>
+      <p style="font-size:12.5px;font-weight:800;margin-bottom:10px;color:#0b0b10;">
+        ${roomLabel}
+      </p>
+      <div class="zm-stats" style="grid-template-columns:repeat(2,1fr);margin-bottom:12px;">
+        <div class="zm-stat"><small>RUN TRACES</small><b>◈ ${runTraces + chamberTel.tracesEarned}</b></div>
+        <div class="zm-stat"><small>COMPOUNDS / DMT</small><b>${compCount} / ${dmtCount}✦</b></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="zine-btn primary big" id="pause-resume">RESUME</button>
+        <button class="zine-btn big" id="pause-build">${inSandbox ? 'TOGGLE LAB BUILDER' : 'INSPECT BUILD'}</button>
+        ${
+          inSandbox
+            ? `<button class="zine-btn big" id="pause-exit-sandbox">RETURN TO TITLE</button>`
+            : `<button class="zine-btn big" id="pause-abandon" style="background:#ff2a6d;color:#fff;">ABANDON RUN (BANK TRACES)</button>`
+        }
+      </div>
+    </div>
+  `;
+  modalOverlay.classList.remove('hidden');
+
+  const resume = () => {
+    audio.sfxUi(false);
+    closeGeneralModal();
+    if (inRun) engine.setPaused(false);
+  };
+  document.getElementById('pause-close-x')!.addEventListener('click', resume);
+  document.getElementById('pause-resume')!.addEventListener('click', resume);
+  document.getElementById('pause-build')!.addEventListener('click', () => {
+    audio.sfxUi(true);
+    closeGeneralModal();
+    if (inSandbox) {
+      neuroLab.toggleDrawer();
+      engine.setPaused(false);
+    } else {
+      showBuildInspectorModal();
+    }
+  });
+  document.getElementById('pause-exit-sandbox')?.addEventListener('click', () => {
+    audio.sfxUi(false);
+    closeGeneralModal();
+    exitNeuroLabToTitle();
+  });
+  document.getElementById('pause-abandon')?.addEventListener('click', () => {
+    audio.sfxUi(false);
+    closeGeneralModal();
+    runTraces += chamberTel.tracesEarned;
+    runEgoDeaths += chamberTel.egoDeaths;
+    meta.traces += chamberTel.tracesEarned;
+    meta.totalEgoDeaths += chamberTel.egoDeaths;
+    saveMetaSave(meta);
+    refreshTitleTraces();
+    audio.setMusicMode('title');
+    lastExtractionBonus = 0;
+    showRunSummary(false);
+  });
+}
+
 function showRunSummary(extracted: boolean): void {
   inRun = false;
   inSandbox = false;
+  activeModalKind = 'summary';
   neuroLab.close();
   engine.setPaused(true);
   const compCount = ORGAN_IDS.reduce((acc, id) => acc + runBuild.organs[id].slots.length, 0);
@@ -930,7 +1021,7 @@ function showRunSummary(extracted: boolean): void {
 
   document.getElementById('sum-sanctuary')!.addEventListener('click', () => {
     audio.sfxUi(true);
-    modalOverlay.classList.add('hidden');
+    closeGeneralModal();
     openSanctuaryModal({
       meta,
       onUpdate: (updated) => {
@@ -941,11 +1032,11 @@ function showRunSummary(extracted: boolean): void {
     });
   });
   document.getElementById('sum-retry')!.addEventListener('click', () => {
-    modalOverlay.classList.add('hidden');
+    closeGeneralModal();
     startNewRun();
   });
   document.getElementById('sum-title')!.addEventListener('click', () => {
-    modalOverlay.classList.add('hidden');
+    closeGeneralModal();
     hudTop.classList.add('hidden');
     hudBottom.classList.add('hidden');
     bossBar.classList.add('hidden');
@@ -957,6 +1048,7 @@ function showRunSummary(extracted: boolean): void {
 function showChaptersModal(): void {
   const wasPaused = inRun;
   if (inRun) engine.setPaused(true);
+  activeModalKind = 'chapters';
   modalOverlay.innerHTML = `
     <div class="zine-modal">
       <div class="zm-head">
@@ -981,7 +1073,7 @@ function showChaptersModal(): void {
   modalOverlay.classList.remove('hidden');
   document.getElementById('close-ch-modal')!.addEventListener('click', () => {
     audio.sfxUi(false);
-    modalOverlay.classList.add('hidden');
+    closeGeneralModal();
     if (wasPaused && inRun) engine.setPaused(false);
   });
 }
@@ -993,6 +1085,7 @@ function showBuildInspectorModal(): void {
     return;
   }
   engine.setPaused(true);
+  activeModalKind = 'build';
   const reactions = getAllActiveReactions(runBuild);
   const organCards = ORGAN_IDS.map((id) => {
     const def = ACTION_ORGANS[id];
@@ -1049,9 +1142,50 @@ function showBuildInspectorModal(): void {
   modalOverlay.classList.remove('hidden');
   document.getElementById('close-boon-list')!.addEventListener('click', () => {
     audio.sfxUi(false);
-    modalOverlay.classList.add('hidden');
+    closeGeneralModal();
     engine.setPaused(false);
   });
+}
+
+function handleBackOrEscape(): 'handled' | 'exit' {
+  // 1. Let progression/sanctuary/dialogue modals handle their own Escape or close cleanly
+  const sancEl = document.getElementById('sanctuary-overlay');
+  if (sancEl && !sancEl.classList.contains('hidden')) {
+    const closeBtn = sancEl.querySelector<HTMLButtonElement>('#sanc-close-btn');
+    if (closeBtn) closeBtn.click();
+    return 'handled';
+  }
+  if (isProgressionOverlayOpen()) {
+    return 'handled';
+  }
+  // 2. General modal open (Pause / Build / Chapters / Summary)
+  if (!modalOverlay.classList.contains('hidden')) {
+    if (activeModalKind === 'pause') {
+      closeGeneralModal();
+      if (inRun) engine.setPaused(false);
+      return 'handled';
+    }
+    if (activeModalKind === 'build' || activeModalKind === 'chapters') {
+      closeGeneralModal();
+      if (inRun) engine.setPaused(false);
+      return 'handled';
+    }
+    return 'handled';
+  }
+  // 3. Inside Neuro-Lab or Active Run
+  if (inSandbox) {
+    if (neuroLab.isDrawerVisible()) {
+      neuroLab.toggleDrawer();
+      return 'handled';
+    }
+    showPauseModal();
+    return 'handled';
+  }
+  if (inRun) {
+    showPauseModal();
+    return 'handled';
+  }
+  return 'exit';
 }
 
 // Button event bindings
@@ -1062,6 +1196,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Tab' && inSandbox) {
     e.preventDefault();
     neuroLab.toggleDrawer();
+  } else if (e.code === 'Escape') {
+    if (isProgressionOverlayOpen()) return;
+    e.preventDefault();
+    handleBackOrEscape();
   }
 });
 
@@ -1093,6 +1231,34 @@ btnChapters.addEventListener('click', () => {
   audio.sfxUi(true);
   showChaptersModal();
 });
+
+btnPause.addEventListener('click', () => {
+  audio.sfxUi(true);
+  if (activeModalKind === 'pause') {
+    closeGeneralModal();
+    if (inRun) engine.setPaused(false);
+  } else {
+    showPauseModal();
+  }
+});
+
+// App background auto-pause & Android hardware back button hooks
+const handleAppPause = () => {
+  audio.suspendForBackground();
+  if (inRun && !inSandbox && modalOverlay.classList.contains('hidden') && !isProgressionOverlayOpen()) {
+    showPauseModal();
+  }
+};
+const handleAppResume = () => {
+  audio.resumeFromBackground();
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) handleAppPause();
+  else handleAppResume();
+});
+(window as unknown as Record<string, unknown>).__BETWEEN_BACK__ = handleBackOrEscape;
+(window as unknown as Record<string, unknown>).__BETWEEN_APP_PAUSE__ = handleAppPause;
+(window as unknown as Record<string, unknown>).__BETWEEN_APP_RESUME__ = handleAppResume;
 
 function syncTouchUI(): void {
   touchLayer.classList.toggle('hidden', !touchEnabled || !inRun);
@@ -1191,7 +1357,7 @@ const resetStick = (e: PointerEvent) => {
 moveZone.addEventListener('pointerup', resetStick);
 moveZone.addEventListener('pointercancel', resetStick);
 
-function bindHoldButton(id: string, fn: () => void, intervalMs = 110): void {
+function bindHoldButton(id: string, fn: () => void, intervalMs = 110, activatesTouchAim = false): void {
   const el = document.getElementById(id)!;
   let timer: number | null = null;
   const stop = () => {
@@ -1204,6 +1370,9 @@ function bindHoldButton(id: string, fn: () => void, intervalMs = 110): void {
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     audio.unlock();
+    if (activatesTouchAim && e.pointerType === 'touch') {
+      engine.setTouchAimActive(true);
+    }
     el.classList.add('pressed');
     fn();
     if (intervalMs > 0) {
@@ -1217,10 +1386,10 @@ function bindHoldButton(id: string, fn: () => void, intervalMs = 110): void {
   el.addEventListener('pointerleave', stop);
 }
 
-bindHoldButton('t-ego', () => engine.triggerEgoDeath(), 0);
-bindHoldButton('t-slash', () => engine.triggerSlash(), 110);
-bindHoldButton('t-cast', () => engine.triggerCast(), 140);
-bindHoldButton('t-dash', () => engine.triggerDash(), 0);
+bindHoldButton('t-ego', () => engine.triggerEgoDeath(), 0, false);
+bindHoldButton('t-slash', () => engine.triggerSlash(), 110, true);
+bindHoldButton('t-cast', () => engine.triggerCast(), 140, true);
+bindHoldButton('t-dash', () => engine.triggerDash(), 0, false);
 syncTouchUI();
 
 // Expose debug/inspection hooks on window for automated Playwright verification
@@ -1239,6 +1408,8 @@ syncTouchUI();
   triggerFinisher: () => engine.debugTriggerFinisher(),
   openPortalsDemo: () => openNextPortals(),
   openPostBossPortalsDemo: () => openPostBossPortals(),
+  openPauseDemo: () => showPauseModal(),
+  getMemoryInfo: () => engine.getDebugMemoryInfo(),
   openMantisBoonDemo: () =>
     openEntityBoonModal({
       build: runBuild,

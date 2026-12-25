@@ -24,7 +24,13 @@ function escHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+let sancCloseTimer: number | null = null;
+
 function ensureSanctuaryOverlay(): HTMLElement {
+  if (sancCloseTimer !== null) {
+    window.clearTimeout(sancCloseTimer);
+    sancCloseTimer = null;
+  }
   let el = document.getElementById('sanctuary-overlay');
   if (!el) {
     el = document.createElement('div');
@@ -32,6 +38,7 @@ function ensureSanctuaryOverlay(): HTMLElement {
     const host = document.getElementById('viewport') ?? document.body;
     host.appendChild(el);
   }
+  el.style.zIndex = '48';
   el.classList.add('prog-overlay');
   el.classList.remove('hidden', 'prog-closing', 'prog-open');
   void el.offsetWidth;
@@ -43,17 +50,21 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
   const overlay = ensureSanctuaryOverlay();
   const meta = opts.meta;
   if (!Array.isArray(meta.unlockedWeapons) || meta.unlockedWeapons.length === 0) {
-    meta.unlockedWeapons = ['blade', 'daggers'];
+    meta.unlockedWeapons = ['scythe', 'blade', 'daggers'];
   }
   if (!meta.selectedWeapon) {
-    meta.selectedWeapon = 'blade';
+    meta.selectedWeapon = 'scythe';
   }
 
   const close = () => {
     window.removeEventListener('keydown', onKeyDown);
     overlay.classList.remove('prog-open');
     overlay.classList.add('prog-closing');
-    window.setTimeout(() => {
+    if (sancCloseTimer !== null) {
+      window.clearTimeout(sancCloseTimer);
+    }
+    sancCloseTimer = window.setTimeout(() => {
+      sancCloseTimer = null;
       overlay.classList.add('hidden');
       overlay.classList.remove('prog-closing');
       overlay.innerHTML = '';
@@ -86,8 +97,8 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
         : isUnlocked
           ? 'EQUIP'
           : canAfford
-            ? `UNLOCK · ${w.unlockCost} ◈`
-            : `${w.unlockCost} ◈`;
+            ? `UNLOCK · ◈ ${w.unlockCost}`
+            : `◈ ${w.unlockCost}`;
 
       return `
         <button
@@ -126,7 +137,7 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
 
       const btnHtml = isMax
         ? `<button type="button" class="prog-btn sanc-up-btn is-maxed" disabled>MAXED</button>`
-        : `<button type="button" class="prog-btn sanc-up-btn ${canAfford ? 'can-afford' : 'is-locked'}" data-up-id="${up.id}" ${canAfford ? '' : 'disabled'}>UPGRADE · ${nextCost} T</button>`;
+        : `<button type="button" class="prog-btn sanc-up-btn ${canAfford ? 'can-afford' : 'is-locked'}" data-up-id="${up.id}" ${canAfford ? '' : 'disabled'}>UPGRADE · ◈ ${nextCost}</button>`;
 
       return `
         <div class="sanc-card ${spanClass} ${isMax ? 'is-maxed' : ''}" style="--up-accent:${up.accent}">
@@ -148,6 +159,8 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
       `;
     }).join('');
 
+    const bestLoopLabel = meta.bestLoop > 0 ? `LOOP ${meta.bestLoop}` : '—';
+
     overlay.innerHTML = `
       <div class="prog-shell sanc-shell" role="dialog" aria-modal="true" aria-labelledby="sanc-modal-title">
         <div class="prog-header sanc-header">
@@ -160,7 +173,7 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
           <div class="prog-header-actions">
             <div class="sanc-traces-pill" aria-label="Current Traces">
               <span class="sanc-traces-lbl">TRACES</span>
-              <span class="sanc-traces-val" id="sanc-traces-val">${meta.traces}</span>
+              <span class="sanc-traces-val" id="sanc-traces-val">◈ ${meta.traces}</span>
             </div>
             <button type="button" class="prog-btn prog-btn-close" id="sanc-close-btn">CLOSE ✕</button>
           </div>
@@ -168,8 +181,9 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
 
         <div class="sanc-stats-strip">
           <div class="sanc-stat"><span>RUNS</span><b>${meta.runsPlayed}</b></div>
+          <div class="sanc-stat"><span>BEST LOOP</span><b>${bestLoopLabel}</b></div>
           <div class="sanc-stat"><span>BEST CHAMBER</span><b>${meta.bestChamber}</b></div>
-          <div class="sanc-stat"><span>VICTORIES</span><b>${meta.victories}</b></div>
+          <div class="sanc-stat"><span>EXTRACTIONS</span><b>${meta.victories}</b></div>
           <div class="sanc-stat"><span>EGO DEATHS</span><b>${meta.totalEgoDeaths}</b></div>
         </div>
 
@@ -191,7 +205,7 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
 
     overlay.querySelector('#sanc-close-btn')?.addEventListener('click', () => {
       try {
-        SFX.hexClick(false);
+        SFX.sfxUi(false);
       } catch {
         // Ignore audio errors in headless environments
       }
@@ -212,7 +226,7 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
           opts.onUpdate(meta);
 
           try {
-            SFX.hexClick(true);
+            SFX.sfxWeaponEquip();
           } catch {
             // Ignore audio errors in headless environments
           }
@@ -232,7 +246,7 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
         opts.onUpdate(meta);
 
         try {
-          SFX.hexClick(true);
+          SFX.sfxWeaponEquip();
         } catch {
           // Ignore audio errors in headless environments
         }
@@ -260,7 +274,7 @@ export function openSanctuaryModal(opts: SanctuaryModalOptions): void {
         opts.onUpdate(meta);
 
         try {
-          SFX.hexClick(true);
+          SFX.sfxUi(true);
         } catch {
           // Ignore audio errors in headless environments
         }

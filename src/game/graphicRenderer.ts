@@ -213,6 +213,13 @@ export interface RenderAttackZone {
   isFinisher: boolean;
 }
 
+export interface RenderSingingCube {
+  x: number;
+  y: number;
+  progress: number; // 0 -> 1 before detonation
+  radius: number;
+}
+
 export interface RenderSnapshot {
   time: number;
   stage: StageLayout;
@@ -229,6 +236,7 @@ export interface RenderSnapshot {
   exitPortals: RenderExitPortal[];
   hazards: RenderHazard[];
   lasers: RenderLaser[];
+  singingCubes?: RenderSingingCube[];
   decals: RenderFloorDecal[];
   shakeX: number;
   shakeY: number;
@@ -366,6 +374,9 @@ export class GraphicRenderer {
   // Textures & Environment Groups
   private lucidTex!: THREE.CanvasTexture;
   private hyperTex!: THREE.CanvasTexture;
+  private sharedTextures = new Set<THREE.Texture>();
+  private lastBackdropW = 2200;
+  private lastBackdropH = 1350;
   private stageGroup = new THREE.Group();
   private abyssGroup = new THREE.Group();
   private dynamicGroup = new THREE.Group();
@@ -404,6 +415,13 @@ export class GraphicRenderer {
   private beamPool: THREE.Mesh[] = [];
   private hazardPool: Array<{ group: THREE.Group; outer: THREE.Mesh; fill: THREE.Mesh }> = [];
   private laserPool: THREE.Mesh[] = [];
+  private singingCubePool: Array<{
+    group: THREE.Group;
+    core: THREE.Mesh;
+    shell: THREE.LineSegments;
+    outerRing: THREE.Mesh;
+    innerRing: THREE.Mesh;
+  }> = [];
   private decalPool: THREE.Mesh[] = [];
   private fallingMeshes: THREE.Mesh[] = [];
 
@@ -428,6 +446,10 @@ export class GraphicRenderer {
   private heroPointLight!: THREE.PointLight;
   private bgColorScratch = new THREE.Color();
   private fogColorScratch = new THREE.Color();
+  private colorTargetScratch = new THREE.Color();
+  private relicColorScratch = new THREE.Color();
+  private portalColorScratch = new THREE.Color();
+  private hazardColorScratch = new THREE.Color();
 
   constructor() {
     this.scene.add(this.abyssGroup, this.stageGroup, this.dynamicGroup);
@@ -459,7 +481,11 @@ export class GraphicRenderer {
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.webglRenderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    const isMobileView =
+      'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth <= 960;
+    this.webglRenderer.setPixelRatio(
+      Math.min(isMobileView ? 1.5 : 2, window.devicePixelRatio || 1)
+    );
     this.webglRenderer.shadowMap.enabled = true;
     this.webglRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.webglRenderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -504,6 +530,8 @@ export class GraphicRenderer {
     // Textures
     this.lucidTex = createPaintedFloorTexture('lucid');
     this.hyperTex = createPaintedFloorTexture('hyperspace');
+    this.sharedTextures.add(this.lucidTex);
+    this.sharedTextures.add(this.hyperTex);
 
     // Hero 3D Rig (bold heroic presence!)
     this.hero = createHeroRig3D();
@@ -632,6 +660,8 @@ export class GraphicRenderer {
     for (const [x, y, z, w] of positions) {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.45, w * 0.62, 520, 6), monMat);
       m.position.set(x, y, z);
+      m.userData.normX = x / 2200;
+      m.userData.normZ = z / 1350;
       this.abyssGroup.add(m);
       this.abyssMonoliths.push(m);
     }
@@ -687,6 +717,7 @@ export class GraphicRenderer {
       }
       const tex = new THREE.CanvasTexture(c);
       tex.needsUpdate = true;
+      this.sharedTextures.add(tex);
       return tex;
     };
 
@@ -728,6 +759,8 @@ export class GraphicRenderer {
       booth.position.set(bx, by, bz);
       booth.rotation.y = yaw;
       booth.userData.baseY = by;
+      booth.userData.normX = bx / 2200;
+      booth.userData.normZ = bz / 1350;
       this.abyssGroup.add(booth);
       this.observationBooths.push(booth);
     }
@@ -737,7 +770,7 @@ export class GraphicRenderer {
     const sporePos = new Float32Array(sporeCount * 3);
     this.sporeBasePos = new Float32Array(sporeCount * 3);
     for (let i = 0; i < sporeCount; i++) {
-      // Deterministic golden-ratio spread across the 2200x1350 chamber volume
+      // Deterministic golden-ratio spread across the chamber volume
       const fx = ((i * 0.6180339887) % 1) * 2300 - 50;
       const fy = -80 + ((i * 0.3819660113) % 1) * 270;
       const fz = ((i * 0.7548776662) % 1) * 1450 - 50;
@@ -763,6 +796,7 @@ export class GraphicRenderer {
     octx.fillStyle = grad;
     octx.fillRect(0, 0, 32, 32);
     const orbTex = new THREE.CanvasTexture(orbCanvas);
+    this.sharedTextures.add(orbTex);
 
     const sporeMat = new THREE.PointsMaterial({
       color: 0x7ef9ff,
@@ -778,10 +812,102 @@ export class GraphicRenderer {
     this.abyssGroup.add(this.sporePoints);
   }
 
+  private recenterAbyssBackdrop(worldW: number, worldH: number): void {
+    const cx = worldW * 0.5;
+    const cz = worldH * 0.5;
+    const scaleFactor = Math.max(1, worldW / 2200);
+
+    for (const m of this.abyssMonoliths) {
+      const nx = (m.userData.normX as number) ?? 0.5;
+      const nz = (m.userData.normZ as number) ?? 0.5;
+      m.position.x = nx * worldW;
+      m.position.z = nz * worldH;
+    }
+    for (const booth of this.observationBooths) {
+      const nx = (booth.userData.normX as number) ?? 0.5;
+      const nz = (booth.userData.normZ as number) ?? 0.5;
+      booth.position.x = nx * worldW;
+      booth.position.z = nz * worldH;
+    }
+    if (this.abyssHalo) {
+      this.abyssHalo.position.set(cx, -180, cz);
+      this.abyssHalo.scale.setScalar(scaleFactor);
+    }
+    if (this.chrysanthemumInner) {
+      this.chrysanthemumInner.position.set(cx, -140, cz);
+      this.chrysanthemumInner.userData.baseScale = scaleFactor;
+    }
+    if (this.chrysanthemumOuter) {
+      this.chrysanthemumOuter.position.set(cx, -210, cz);
+      this.chrysanthemumOuter.scale.setScalar(scaleFactor);
+    }
+    if (
+      this.sporeBasePos.length > 0 &&
+      (Math.abs(worldW - this.lastBackdropW) > 1 || Math.abs(worldH - this.lastBackdropH) > 1)
+    ) {
+      const count = this.sporeBasePos.length / 3;
+      for (let i = 0; i < count; i++) {
+        this.sporeBasePos[i * 3] = ((i * 0.6180339887) % 1) * (worldW + 120) - 60;
+        this.sporeBasePos[i * 3 + 2] = ((i * 0.7548776662) % 1) * (worldH + 120) - 60;
+      }
+      this.lastBackdropW = worldW;
+      this.lastBackdropH = worldH;
+    }
+  }
+
+  private disposeObject3D(root: THREE.Object3D): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
+
+    const collectMaterial = (mat: THREE.Material) => {
+      materials.add(mat);
+      const anyMat = mat as unknown as {
+        map?: THREE.Texture | null;
+        uniforms?: Record<string, { value?: unknown }>;
+      };
+      if (anyMat.map && !this.sharedTextures.has(anyMat.map)) {
+        textures.add(anyMat.map);
+      }
+      const uMap = anyMat.uniforms?.uMap?.value;
+      if (uMap instanceof THREE.Texture && !this.sharedTextures.has(uMap)) {
+        textures.add(uMap);
+      }
+    };
+
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh | THREE.LineSegments | THREE.Points;
+      if (mesh.geometry instanceof THREE.BufferGeometry) {
+        geometries.add(mesh.geometry);
+      }
+      if (mesh.material) {
+        if (Array.isArray(mesh.material)) {
+          for (const m of mesh.material) collectMaterial(m);
+        } else {
+          collectMaterial(mesh.material);
+        }
+      }
+    });
+
+    for (const tex of textures) tex.dispose();
+    for (const mat of materials) mat.dispose();
+    for (const geo of geometries) geo.dispose();
+  }
+
+  public getMemoryInfo(): { geometries: number; textures: number } {
+    const info = this.webglRenderer?.info.memory;
+    return {
+      geometries: info?.geometries ?? 0,
+      textures: info?.textures ?? 0,
+    };
+  }
+
   private rebuildStage3D(stage: StageLayout): void {
-    // Dispose / clear old stage objects
+    // Dispose / clear old stage objects safely without leaking GPU memory on endless loops
     while (this.stageGroup.children.length > 0) {
-      this.stageGroup.remove(this.stageGroup.children[0]);
+      const child = this.stageGroup.children[0];
+      this.stageGroup.remove(child);
+      this.disposeObject3D(child);
     }
     this.solidTopMeshes = [];
     this.solidCliffMeshes = [];
@@ -791,9 +917,10 @@ export class GraphicRenderer {
     this.zones = [];
     this.propPairs = [];
 
-    // Clear enemy rigs from previous chamber
+    // Dispose enemy rigs from previous chamber
     for (const rig of this.enemyRigs.values()) {
       this.dynamicGroup.remove(rig.root);
+      this.disposeObject3D(rig.root);
     }
     this.enemyRigs.clear();
 
@@ -965,6 +1092,7 @@ export class GraphicRenderer {
     }
 
     // Snap follow camera to player spawn immediately on new stage load
+    this.recenterAbyssBackdrop(stage.worldW, stage.worldH);
     this.camX = stage.playerSpawn.x;
     this.camZ = stage.playerSpawn.y;
     this.camInitialized = true;
@@ -975,8 +1103,16 @@ export class GraphicRenderer {
     this.activeFreq = freq;
     const isH = freq === 'hyperspace';
 
-    this.scene.background = new THREE.Color(isH ? 0x0d041c : 0x0d1b2a);
-    this.scene.fog = new THREE.FogExp2(isH ? 0x16062e : 0x0f2234, 0.00048);
+    if (!(this.scene.background instanceof THREE.Color)) {
+      this.scene.background = new THREE.Color(isH ? 0x0d041c : 0x0d1b2a);
+    } else {
+      this.scene.background.setHex(isH ? 0x0d041c : 0x0d1b2a);
+    }
+    if (!(this.scene.fog instanceof THREE.FogExp2)) {
+      this.scene.fog = new THREE.FogExp2(isH ? 0x16062e : 0x0f2234, 0.00048);
+    } else {
+      this.scene.fog.color.setHex(isH ? 0x16062e : 0x0f2234);
+    }
 
     this.hemiLight.color.set(isH ? 0xff7ad9 : 0xc2f0ff);
     this.hemiLight.groundColor.set(isH ? 0x1a0630 : 0x0c1b29);
@@ -987,7 +1123,7 @@ export class GraphicRenderer {
     for (const top of this.solidTopMeshes) {
       const mat = top.material as THREE.MeshStandardMaterial;
       const baseTex = isH ? this.hyperTex : this.lucidTex;
-      if (mat.map) mat.map.dispose();
+      if (mat.map && !this.sharedTextures.has(mat.map)) mat.map.dispose();
       const tex = baseTex.clone();
       tex.repeat.set(
         Math.max(1, (top.userData.platW ?? 300) / 240),
@@ -1017,8 +1153,8 @@ export class GraphicRenderer {
       b.solidMesh.visible = active;
       b.wireMesh.visible = false;
       const mat = b.solidMesh.material as THREE.ShaderMaterial;
-      if (mat.uniforms?.uEmissiveStrength) {
-        mat.uniforms.uEmissiveStrength.value = isH ? 0.30 : 0.16;
+      if (mat.uniforms?.uEmissiveStr) {
+        mat.uniforms.uEmissiveStr.value = isH ? 0.30 : 0.16;
       }
     }
 
@@ -1327,15 +1463,15 @@ export class GraphicRenderer {
     this.hyperBlend += (targetBlend - this.hyperBlend) * blendStep;
     const hb = this.hyperBlend;
 
-    this.bgColorScratch.setHex(0x0d1b2a).lerp(new THREE.Color(0x1b0c3b), hb);
+    this.bgColorScratch.setHex(0x0d1b2a).lerp(this.colorTargetScratch.setHex(0x1b0c3b), hb);
     (this.scene.background as THREE.Color).copy(this.bgColorScratch);
-    this.fogColorScratch.setHex(0x0f2234).lerp(new THREE.Color(0x281352), hb);
+    this.fogColorScratch.setHex(0x0f2234).lerp(this.colorTargetScratch.setHex(0x281352), hb);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.fogColorScratch);
     }
-    this.hemiLight.color.setHex(0xc2f0ff).lerp(new THREE.Color(0xffe09a), hb);
-    this.hemiLight.groundColor.setHex(0x0c1b29).lerp(new THREE.Color(0x2a0f4d), hb);
-    this.dirLight.color.setHex(0xeef8ff).lerp(new THREE.Color(0xfff3cc), hb);
+    this.hemiLight.color.setHex(0xc2f0ff).lerp(this.colorTargetScratch.setHex(0xffe09a), hb);
+    this.hemiLight.groundColor.setHex(0x0c1b29).lerp(this.colorTargetScratch.setHex(0x2a0f4d), hb);
+    this.dirLight.color.setHex(0xeef8ff).lerp(this.colorTargetScratch.setHex(0xfff3cc), hb);
 
     if (this.vignettePass) {
       this.vignettePass.uniforms.uHyper.value = hb;
@@ -1347,7 +1483,8 @@ export class GraphicRenderer {
       const spinSpd = 0.08 + hb * 0.26;
       this.chrysanthemumInner.rotation.z = snap.time * spinSpd;
       this.chrysanthemumOuter.rotation.z = -snap.time * spinSpd * 0.65;
-      const breathe = 1.0 + Math.sin(snap.time * 1.4) * (0.02 + hb * 0.04);
+      const baseSc = (this.chrysanthemumInner.userData.baseScale as number) ?? 1;
+      const breathe = baseSc * (1.0 + Math.sin(snap.time * 1.4) * (0.02 + hb * 0.04));
       this.chrysanthemumInner.scale.set(breathe, breathe, 1);
       (this.chrysanthemumInner.material as THREE.MeshBasicMaterial).opacity = 0.04 + hb * 0.62;
       (this.chrysanthemumOuter.material as THREE.MeshBasicMaterial).opacity = 0.02 + hb * 0.42;
@@ -1355,7 +1492,7 @@ export class GraphicRenderer {
     if (this.sporePoints) {
       (this.sporePoints.material as THREE.PointsMaterial).color
         .setHex(0x7ef9ff)
-        .lerp(new THREE.Color(0xffe066), hb);
+        .lerp(this.colorTargetScratch.setHex(0xffe066), hb);
     }
 
     // Hero "EGO DEATH READY" pulsing ground mandala ring at 100% Threshold!
@@ -1490,6 +1627,7 @@ export class GraphicRenderer {
     for (const [id, rig] of this.enemyRigs.entries()) {
       if (!aliveIds.has(id)) {
         this.dynamicGroup.remove(rig.root);
+        this.disposeObject3D(rig.root);
         this.enemyRigs.delete(id);
       }
     }
@@ -1708,7 +1846,7 @@ export class GraphicRenderer {
     // 9. Sync Physical In-Arena 3D Boon Relic / Healing Fountain
     if (snap.rewardRelic) {
       const rr = snap.rewardRelic;
-      const col = new THREE.Color(rr.accent);
+      const col = this.relicColorScratch.set(rr.accent);
       this.relicGroup.visible = true;
       this.relicGroup.position.set(rr.x, 0, rr.y);
       this.relicCrystal.position.y = 44 + Math.sin(snap.time * 3.2) * 7;
@@ -1783,7 +1921,7 @@ export class GraphicRenderer {
       const pr = this.portalPool[i];
       if (i < snap.exitPortals.length) {
         const ep = snap.exitPortals[i];
-        const col = new THREE.Color(ep.accent);
+        const col = this.portalColorScratch.set(ep.accent);
         pr.group.visible = true;
         pr.group.position.set(ep.x, 0, ep.y);
         pr.ring.rotation.z = snap.time * (1.8 + ep.charge * 5.0);
@@ -1842,7 +1980,7 @@ export class GraphicRenderer {
         hz.outer.scale.set(h.r, h.r, 1);
         const fillR = Math.max(4, h.r * Math.min(1, h.progress));
         hz.fill.scale.set(fillR, fillR, 1);
-        const col = new THREE.Color(h.color);
+        const col = this.hazardColorScratch.set(h.color);
         (hz.outer.material as THREE.MeshBasicMaterial).color.copy(col);
         (hz.fill.material as THREE.MeshBasicMaterial).color.copy(col);
         const flash = h.progress > 0.8 ? 0.55 + Math.sin(snap.time * 36) * 0.25 : 0.2 + h.progress * 0.3;
@@ -1884,6 +2022,90 @@ export class GraphicRenderer {
         mat.opacity = l.firing ? 0.96 : 0.45 + Math.sin(snap.time * 28) * 0.22;
       } else {
         m.visible = false;
+      }
+    }
+
+    // 12b. Sync 3D Machine Elf Singing Cubes (spinning neon prism + countdown blast ring!)
+    const cubes = snap.singingCubes ?? [];
+    while (this.singingCubePool.length < cubes.length) {
+      const group = new THREE.Group();
+      const coreGeo = new THREE.BoxGeometry(18, 18, 18);
+      const core = new THREE.Mesh(
+        coreGeo,
+        new THREE.MeshBasicMaterial({ color: 0xffd447 })
+      );
+      core.position.y = 24;
+      addInkOutline(core, 1.35);
+
+      const shellBoxGeo = new THREE.BoxGeometry(28, 28, 28);
+      const shellGeo = new THREE.EdgesGeometry(shellBoxGeo);
+      shellBoxGeo.dispose();
+      const shell = new THREE.LineSegments(
+        shellGeo,
+        new THREE.LineBasicMaterial({
+          color: 0xff33b8,
+          transparent: true,
+          opacity: 0.92,
+        })
+      );
+      shell.position.y = 24;
+
+      const outerRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.95, 1.0, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xff33b8,
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      outerRing.rotation.x = -Math.PI / 2;
+      outerRing.position.y = 2.6;
+
+      const innerRing = new THREE.Mesh(
+        new THREE.CircleGeometry(1.0, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xffd447,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      innerRing.rotation.x = -Math.PI / 2;
+      innerRing.position.y = 2.1;
+
+      group.add(core, shell, outerRing, innerRing);
+      this.dynamicGroup.add(group);
+      this.singingCubePool.push({ group, core, shell, outerRing, innerRing });
+    }
+    for (let i = 0; i < this.singingCubePool.length; i++) {
+      const sc = this.singingCubePool[i];
+      if (i < cubes.length) {
+        const c = cubes[i];
+        const prog = Math.max(0, Math.min(1, c.progress));
+        const spin = 3.2 + prog * 14.0;
+        const pulse = 1.0 + Math.sin(snap.time * (12 + prog * 28)) * (0.12 + prog * 0.22) + prog * 0.35;
+        sc.group.visible = true;
+        sc.group.position.set(c.x, 0, c.y);
+        sc.core.position.y = 26 + Math.sin(snap.time * 14 + i) * 6;
+        sc.core.rotation.set(snap.time * spin, snap.time * spin * 1.35, 0);
+        sc.core.scale.setScalar(pulse);
+        (sc.core.material as THREE.MeshBasicMaterial).color.setHex(
+          prog > 0.72 && Math.sin(snap.time * 42) > 0 ? 0xffffff : 0xffd447
+        );
+        sc.shell.position.y = sc.core.position.y;
+        sc.shell.rotation.set(-snap.time * spin * 0.8, snap.time * spin * 0.65, snap.time * 2.2);
+        sc.shell.scale.setScalar(1.0 + prog * 0.5);
+        sc.outerRing.scale.set(c.radius, c.radius, 1);
+        const fillR = Math.max(8, c.radius * prog);
+        sc.innerRing.scale.set(fillR, fillR, 1);
+        (sc.innerRing.material as THREE.MeshBasicMaterial).opacity = 0.14 + prog * 0.36;
+      } else {
+        sc.group.visible = false;
       }
     }
 

@@ -118,7 +118,6 @@ interface InternalEnemy extends RenderEnemy {
   blinkWindup?: number;
   flinchTimer: number;
   slowTimer: number;
-  daggerMarks: number;
   isDummy?: boolean;
   dummyTurret?: boolean;
   dummyHomeX?: number;
@@ -254,6 +253,18 @@ export class CombatEngine {
   private hazards: InternalHazard[] = [];
   private lasers: InternalLaser[] = [];
   private singingCubes: { x: number; y: number; timer: number; dmg: number }[] = [];
+  private bossPatternIdx = 0;
+  private bossSpiralOffset = 0;
+  private bossLaserSeqs: Array<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    warnTimer: number;
+    width: number;
+    dmg: number;
+    color: string;
+  }> = [];
   private decals: RenderFloorDecal[] = [];
   private particles: RenderParticle[] = [];
   private callouts: RenderCallout[] = [];
@@ -422,6 +433,8 @@ export class CombatEngine {
     this.beams = [];
     this.hazards = [];
     this.lasers = [];
+    this.bossLaserSeqs = [];
+    this.singingCubes = [];
     this.decals = [];
     this.particles = [];
     this.callouts = [];
@@ -510,7 +523,6 @@ export class CombatEngine {
       dashTime: 0,
       flinchTimer: 0,
       slowTimer: 0,
-      daggerMarks: 0,
       isDummy: true,
       dummyTurret: turret,
       dummyHomeX: x,
@@ -555,6 +567,7 @@ export class CombatEngine {
     this.bullets = [];
     this.hazards = [];
     this.lasers = [];
+    this.bossLaserSeqs = [];
     this.chamberClearedFlag = true;
     this.clearPendingKind = null;
     this.spawnBoonRelicNearPlayer('boon');
@@ -583,6 +596,7 @@ export class CombatEngine {
     this.bullets = [];
     this.hazards = [];
     this.lasers = [];
+    this.bossLaserSeqs = [];
     this.decals = [];
     this.initialWaveQueued = true;
     this.chamberClearedFlag = false;
@@ -677,11 +691,11 @@ export class CombatEngine {
     this.spawnCallout(
       specs.length > 1 ? 'CHOOSE YOUR THRESHOLD GATE' : 'THRESHOLD GATE OPENED',
       this.player.x,
-      this.player.y - 58,
+      this.player.y - 92,
       '#00e5ff',
       '#0b0b10',
       '#ffffff',
-      1.0
+      0.86
     );
   }
 
@@ -732,6 +746,9 @@ export class CombatEngine {
     this.loopIndex = Math.max(1, loopIndex);
     this.bonusElitesChamber = Math.max(0, bonusElites);
     this.singingCubes = [];
+    this.bossPatternIdx = 0;
+    this.bossSpiralOffset = 0;
+    this.bossLaserSeqs = [];
     this.maxCastCharges = mods.maxCastCharges;
     this.stillTimer = 0;
     this.lettingGoShield = false;
@@ -834,6 +851,21 @@ export class CombatEngine {
     if (Math.hypot(dx, dy) > 0.15) {
       this.touchAimActive = true;
     }
+  }
+
+  public setTouchAimActive(active: boolean): void {
+    this.touchAimActive = active;
+  }
+
+  public getDebugMemoryInfo(): { geometries: number; textures: number } {
+    return this.renderer.getMemoryInfo();
+  }
+
+  public getChamberTelemetry(): { tracesEarned: number; egoDeaths: number } {
+    return {
+      tracesEarned: this.tracesEarnedChamber,
+      egoDeaths: this.egoDeathsChamber,
+    };
   }
 
   public triggerSlash(): void {
@@ -1374,34 +1406,6 @@ export class CombatEngine {
       });
       this.spawnCallout('DEJA VU SHOT!', originX, originY - 44, '#b388ff', '#0b0b10', '#ffffff', 0.82);
     }
-
-    // Twin Daggers unique mechanic: Dashing near marked enemies detonates all their Marks!
-    if (this.mods.weapon.id === 'daggers') {
-      for (const e of this.enemies) {
-        if (e.daggerMarks > 0 && Math.hypot(e.x - this.player.x, e.y - this.player.y) <= 145 + e.r) {
-          this.detonateDaggerMarks(e);
-        }
-      }
-    }
-  }
-
-  private detonateDaggerMarks(e: InternalEnemy): void {
-    const marks = e.daggerMarks;
-    if (marks <= 0) return;
-    e.daggerMarks = 0;
-    const burst = marks * 22 * this.mods.slashDamageMult * this.getDamageScale();
-    this.addThreshold(marks * 4.5);
-    this.spawnParticles(e.x, e.y, '#c6ff00', 10 + marks * 4, 'spark');
-    this.spawnCallout(
-      `DETONATE ×${marks}!`,
-      e.x,
-      e.y - 42,
-      '#c6ff00',
-      '#0b0b10',
-      '#ffffff',
-      0.86
-    );
-    this.damageEnemy(e, burst, true, true, marks >= 3);
   }
 
   public triggerEgoDeath(forceFree = false): void {
@@ -1881,7 +1885,6 @@ export class CombatEngine {
       staggerTimer: 0,
       flinchTimer: 0,
       slowTimer: 0,
-      daggerMarks: 0,
       freq,
       tags: 0,
       hitFlash: 0,
@@ -2136,6 +2139,7 @@ export class CombatEngine {
         }
         this.hazards = [];
         this.lasers = [];
+        this.bossLaserSeqs = [];
         this.slowMoTimer = 0.55;
         audio.setMusicMode('explore');
         audio.setIntensity(0.2);
@@ -2237,12 +2241,40 @@ export class CombatEngine {
     // Aim resolution (mouse world cursor OR nearest-enemy assist on touch)
     if (this.touchAimActive) {
       let best: InternalEnemy | null = null;
-      let bestD = 9999;
-      for (const e of this.enemies) {
-        const d = Math.hypot(e.x - p.x, e.y - p.y);
-        if (d < bestD) {
-          bestD = d;
-          best = e;
+      if (this.mods.weapon.id === 'daggers' && this.enemies.length > 0) {
+        const previewR = 66 + this.mods.slashArcBonus * 0.65;
+        const minDist = Math.max(150, previewR + 68);
+        const maxDist = Math.max(minDist + 130, 310);
+        let bestInRing: InternalEnemy | null = null;
+        let bestInRingD = Infinity;
+        let bestOutside: InternalEnemy | null = null;
+        let bestOutsideD = Infinity;
+        let bestAny: InternalEnemy | null = null;
+        let bestAnyD = Infinity;
+        for (const e of this.enemies) {
+          const d = Math.hypot(e.x - p.x, e.y - p.y);
+          if (d < bestAnyD) {
+            bestAnyD = d;
+            bestAny = e;
+          }
+          if (d >= minDist - 24 && d <= maxDist + 90 && d < bestInRingD) {
+            bestInRingD = d;
+            bestInRing = e;
+          }
+          if (d >= minDist - 24 && d < bestOutsideD) {
+            bestOutsideD = d;
+            bestOutside = e;
+          }
+        }
+        best = bestInRing ?? bestOutside ?? bestAny;
+      } else {
+        let bestD = Infinity;
+        for (const e of this.enemies) {
+          const d = Math.hypot(e.x - p.x, e.y - p.y);
+          if (d < bestD) {
+            bestD = d;
+            best = e;
+          }
         }
       }
       if (best) {
@@ -2250,7 +2282,8 @@ export class CombatEngine {
         this.aimWorld.y = best.y;
         p.aimAngle = Math.atan2(best.y - p.y, best.x - p.x);
       } else if (Math.hypot(this.touchMove.x, this.touchMove.y) > 0.15) {
-        p.aimAngle = Math.atan2(this.touchMove.y, this.touchMove.x);
+        const wDir = this.renderer.screenDirToWorldDir(this.touchMove.x, this.touchMove.y);
+        p.aimAngle = Math.atan2(wDir.y, wDir.x);
         this.aimWorld.x = p.x + Math.cos(p.aimAngle) * 140;
         this.aimWorld.y = p.y + Math.sin(p.aimAngle) * 140;
       }
@@ -2582,12 +2615,12 @@ export class CombatEngine {
         }
       }
 
-      // Hit cover pillars with slash
+      // Hit cover pillars with exact active weapon shape
       for (const pil of this.stage.pillars) {
         if (pil.hp <= 0) continue;
         const cx = pil.x + pil.w * 0.5;
         const cy = pil.y + pil.h * 0.5;
-        if (Math.hypot(cx - p.x, cy - p.y) < slashR + 28) {
+        if (testShapeHit(cx, cy, 28).hit) {
           const wasAlive = pil.hp > 0;
           pil.hp = Math.max(0, pil.hp - (isFinisher ? 26 : 12) * dt * 10);
           if (wasAlive && pil.hp <= 0) {
@@ -3003,7 +3036,45 @@ export class CombatEngine {
       }
     }
 
-    // 2. Optical Sentinel Lasers (line-segment distance check against player!)
+    // 2. Boss telegraphed optical laser sequences (warning sightline -> firing beam!)
+    for (let i = this.bossLaserSeqs.length - 1; i >= 0; i--) {
+      const seq = this.bossLaserSeqs[i];
+      seq.warnTimer -= dt;
+      if (seq.warnTimer > 0) {
+        this.lasers.push({
+          ownerId: -999,
+          x1: seq.x1,
+          y1: seq.y1,
+          x2: seq.x2,
+          y2: seq.y2,
+          width: seq.width,
+          firing: false,
+          life: 0.04,
+          dmg: 0,
+          color: seq.warnTimer < 0.28 ? '#ffd500' : seq.color,
+          hitPlayer: true,
+        });
+      } else {
+        audio.sfxLaserFire();
+        this.shakeMag = Math.max(this.shakeMag, 6.5);
+        this.lasers.push({
+          ownerId: -999,
+          x1: seq.x1,
+          y1: seq.y1,
+          x2: seq.x2,
+          y2: seq.y2,
+          width: seq.width + 4,
+          firing: true,
+          life: 0.26,
+          dmg: seq.dmg,
+          color: seq.color,
+          hitPlayer: false,
+        });
+        this.bossLaserSeqs.splice(i, 1);
+      }
+    }
+
+    // 3. Optical Sentinel & Boss Lasers (line-segment distance check against player!)
     for (let i = this.lasers.length - 1; i >= 0; i--) {
       const l = this.lasers[i];
       l.life -= dt;
@@ -3019,7 +3090,7 @@ export class CombatEngine {
       }
     }
 
-    // 3. Persistent Floor Decals gentle fade
+    // 4. Persistent Floor Decals gentle fade
     for (let i = this.decals.length - 1; i >= 0; i--) {
       this.decals[i].life -= dt;
       if (this.decals[i].life <= 0) {
@@ -3044,6 +3115,27 @@ export class CombatEngine {
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
   }
 
+  private queueBossLaser(
+    cx: number,
+    cy: number,
+    angle: number,
+    halfLen: number,
+    warnSec: number,
+    dmg: number,
+    color: string
+  ): void {
+    this.bossLaserSeqs.push({
+      x1: cx - Math.cos(angle) * halfLen,
+      y1: cy - Math.sin(angle) * halfLen,
+      x2: cx + Math.cos(angle) * halfLen,
+      y2: cy + Math.sin(angle) * halfLen,
+      warnTimer: warnSec,
+      width: 14,
+      dmg,
+      color,
+    });
+  }
+
   private updateBossAI(
     boss: InternalEnemy,
     dt: number,
@@ -3053,6 +3145,89 @@ export class CombatEngine {
     isBreak: boolean
   ): void {
     const hpRatio = boss.hp / boss.maxHp;
+    const isCalibrator = this.chamberMode === 'miniboss';
+    const loopCadence = Math.max(0.76, 1 - (this.loopIndex - 1) * 0.06);
+
+    if (isCalibrator) {
+      // MID-BOSS: THE CALIBRATOR (2 Surgical Containment Phases)
+      const newStage = hpRatio < 0.5 ? 2 : 1;
+      if (newStage !== boss.bossStage) {
+        boss.bossStage = newStage;
+        boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+        this.spawnCallout(
+          `CALIBRATOR · PHASE ${newStage}`,
+          boss.x,
+          boss.y - 54,
+          '#ffd500',
+          '#0b0b10',
+          '#ffffff',
+          1.12
+        );
+        this.spawnEnemyAt('hound', this.stage.worldW * 0.36, this.stage.worldH * 0.45, 'lucid');
+        this.spawnEnemyAt(
+          this.loopIndex >= 2 ? 'sentinel' : 'hound',
+          this.stage.worldW * 0.64,
+          this.stage.worldH * 0.52,
+          'hyperspace'
+        );
+      }
+
+      // Orbit smoothly keeping disciplined mid-range containment pressure
+      const targetX = this.stage.worldW * 0.5 + Math.cos(this.time * 0.95) * 165;
+      const targetY = this.stage.worldH * 0.5 + Math.sin(this.time * 1.3) * 95;
+      boss.x += (targetX - boss.x) * Math.min(1, dt * 2.5);
+      boss.y += (targetY - boss.y) * Math.min(1, dt * 2.5);
+
+      boss.aiTimer -= dt * cdMult;
+      if (boss.aiTimer <= 0.52) boss.telegraph = (0.52 - boss.aiTimer) / 0.52;
+      if (boss.aiTimer <= 0) {
+        boss.telegraph = 0;
+        const step = this.bossPatternIdx % 3;
+        this.bossPatternIdx += 1;
+        boss.aiTimer = (boss.bossStage === 2 ? 1.58 : 1.95) * loopCadence;
+
+        if (step === 0) {
+          // 1. Precision Mortar Triangulation (player + 2 flanking vectors)
+          audio.sfxMortarLaunch();
+          const count = boss.bossStage === 2 ? 3 : 2;
+          for (let k = 0; k < count; k++) {
+            const ang = toPlayer + (k - (count - 1) * 0.5) * 1.1;
+            const offset = k === 0 ? 0 : 108;
+            const rawX = this.player.x + Math.cos(ang) * offset;
+            const rawY = this.player.y + Math.sin(ang) * offset;
+            const pt = findNearestSolidPoint(this.stage, rawX, rawY);
+            this.hazards.push({
+              x: pt.x,
+              y: pt.y,
+              r: 68,
+              timer: 0,
+              duration: 1.05,
+              dmg: 14,
+              color: '#ffd500',
+              kind: 'mortar',
+            });
+          }
+        } else if (step === 1) {
+          // 2. Surgical Cross-Laser Lock centered through the player
+          audio.sfxLaserCharge();
+          const baseAng = boss.bossStage === 2 ? Math.PI * 0.25 : 0;
+          this.queueBossLaser(this.player.x, this.player.y, baseAng, 440, 0.85, 16, '#00f0ff');
+          this.queueBossLaser(this.player.x, this.player.y, baseAng + Math.PI * 0.5, 440, 0.85, 16, '#ff2a55');
+        } else {
+          // 3. Containment Pulse Fan (tight Lucid + offset Hyperspace)
+          const half = boss.bossStage === 2 || isBreak ? 3 : 2;
+          for (let k = -half; k <= half; k++) {
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.16, 285, 'lucid', 12);
+          }
+          for (let k = -1; k <= 2; k++) {
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + (k - 0.5) * 0.24, 235, 'hyperspace', 12);
+          }
+        }
+      }
+      return;
+    }
+
+    // GUARDIAN: THE DEFAULT MODE (3 Escalating Phases)
     const newStage = hpRatio < 0.35 ? 3 : hpRatio < 0.7 ? 2 : 1;
     if (newStage !== boss.bossStage) {
       boss.bossStage = newStage;
@@ -3080,21 +3255,111 @@ export class CombatEngine {
     if (boss.aiTimer <= 0.55) boss.telegraph = (0.55 - boss.aiTimer) / 0.55;
     if (boss.aiTimer <= 0) {
       boss.telegraph = 0;
-      boss.aiTimer = boss.bossStage === 3 ? 1.35 : 1.8;
-      const pattern = Math.floor(this.time) % 2;
-      if (pattern === 0) {
-        const count = (boss.bossStage === 3 ? 12 : 9) + (isBreak ? 4 : 0);
-        const waveFreq: Frequency = boss.freq;
-        for (let k = 0; k < count; k++) {
-          const a = toPlayer + (k / count) * Math.PI * 2;
-          this.spawnEnemyBullet(boss.x, boss.y, a, 235 * (isBreak ? 1.12 : 1), waveFreq, 14);
+      const step = this.bossPatternIdx;
+      this.bossPatternIdx += 1;
+
+      if (boss.bossStage === 1) {
+        boss.aiTimer = 1.75 * loopCadence;
+        if (step % 2 === 0) {
+          const count = 9 + (isBreak ? 3 : 0);
+          const waveFreq: Frequency = boss.freq;
+          for (let k = 0; k < count; k++) {
+            const a = toPlayer + (k / count) * Math.PI * 2;
+            this.spawnEnemyBullet(boss.x, boss.y, a, 235 * (isBreak ? 1.12 : 1), waveFreq, 14);
+          }
+          boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+        } else {
+          const span = isBreak ? 3 : 2;
+          for (let k = -span; k <= span; k++) {
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.2, 270, 'lucid', 13);
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.2 + 0.1, 220, 'hyperspace', 13);
+          }
         }
-        boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+      } else if (boss.bossStage === 2) {
+        boss.aiTimer = 1.55 * loopCadence;
+        const p2 = step % 3;
+        if (p2 === 0) {
+          // Cross-beam telegraphed lasers radiating from Guardian
+          audio.sfxLaserCharge();
+          const base = toPlayer;
+          this.queueBossLaser(boss.x, boss.y, base, 560, 0.88, 16, '#ff2a55');
+          this.queueBossLaser(boss.x, boss.y, base + Math.PI * 0.5, 560, 0.88, 16, '#ff2a55');
+        } else if (p2 === 1) {
+          // Mortar barrage around player + ring pulse
+          audio.sfxMortarLaunch();
+          const blasts = 3 + (this.loopIndex >= 2 ? 1 : 0);
+          for (let k = 0; k < blasts; k++) {
+            const a = toPlayer + (k / blasts) * Math.PI * 2;
+            const d = k === 0 ? 0 : 120;
+            const pt = findNearestSolidPoint(
+              this.stage,
+              this.player.x + Math.cos(a) * d,
+              this.player.y + Math.sin(a) * d
+            );
+            this.hazards.push({
+              x: pt.x,
+              y: pt.y,
+              r: 72,
+              timer: 0,
+              duration: 1.05,
+              dmg: 14,
+              color: '#ff168a',
+              kind: 'mortar',
+            });
+          }
+          for (let k = 0; k < 10; k++) {
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + (k / 10) * Math.PI * 2, 230, boss.freq, 13);
+          }
+          boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+        } else {
+          const span = isBreak ? 3 : 2;
+          for (let k = -span; k <= span; k++) {
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.19, 285, 'lucid', 13);
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.19 + 0.095, 225, 'hyperspace', 13);
+          }
+        }
       } else {
-        const span = isBreak ? 3 : 2;
-        for (let k = -span; k <= span; k++) {
-          this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.2, 270, 'lucid', 13);
-          this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.2 + 0.1, 220, 'hyperspace', 13);
+        // Phase 3: Accelerating Spiral Dual-Freq Ring + 4-Beam Star Laser + Mortar Follow-up
+        boss.aiTimer = 1.28 * loopCadence;
+        const p3 = step % 3;
+        if (p3 === 0) {
+          this.bossSpiralOffset += 0.34;
+          const count = 12 + (isBreak ? 4 : 0) + Math.min(4, this.loopIndex - 1);
+          for (let k = 0; k < count; k++) {
+            const a = this.bossSpiralOffset + (k / count) * Math.PI * 2;
+            const freq: Frequency = k % 2 === 0 ? 'lucid' : 'hyperspace';
+            this.spawnEnemyBullet(boss.x, boss.y, a, k % 2 === 0 ? 255 : 210, freq, 14);
+          }
+        } else if (p3 === 1) {
+          audio.sfxLaserCharge();
+          const rot = this.bossSpiralOffset * 0.5 + (step * 0.25);
+          for (let k = 0; k < 2; k++) {
+            this.queueBossLaser(boss.x, boss.y, rot + k * (Math.PI * 0.5), 580, 0.9, 17, '#ffd500');
+          }
+          this.queueBossLaser(boss.x, boss.y, rot + Math.PI * 0.25, 580, 0.9, 17, '#ff168a');
+        } else {
+          audio.sfxMortarLaunch();
+          for (let k = 0; k < 3; k++) {
+            const a = toPlayer + k * ((Math.PI * 2) / 3);
+            const pt = findNearestSolidPoint(
+              this.stage,
+              this.player.x + Math.cos(a) * (k === 0 ? 0 : 115),
+              this.player.y + Math.sin(a) * (k === 0 ? 0 : 115)
+            );
+            this.hazards.push({
+              x: pt.x,
+              y: pt.y,
+              r: 74,
+              timer: 0,
+              duration: 1.0,
+              dmg: 15,
+              color: '#ff168a',
+              kind: 'mortar',
+            });
+          }
+          for (let k = -3; k <= 3; k++) {
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.17, 290, 'hyperspace', 13);
+          }
         }
       }
     }
@@ -3667,7 +3932,7 @@ export class CombatEngine {
       this.spawnParticles(e.x, e.y, splatColor, 14, 'spark');
       if (e.kind === 'boss') {
         this.spawnCallout(
-          'DEFAULT MODE SHATTERED!!',
+          this.chamberMode === 'miniboss' ? 'CALIBRATOR SHATTERED!!' : 'DEFAULT MODE SHATTERED!!',
           e.x,
           e.y - 30,
           '#c6ff00',
@@ -4057,6 +4322,12 @@ export class CombatEngine {
       exitPortals: this.exitPortals,
       hazards: renderHazards,
       lasers: this.lasers,
+      singingCubes: this.singingCubes.map((c) => ({
+        x: c.x,
+        y: c.y,
+        progress: Math.max(0, Math.min(1, 1 - c.timer / 0.52)),
+        radius: 155,
+      })),
       decals: this.decals,
       shakeX: this.shakeX,
       shakeY: this.shakeY,
@@ -4080,6 +4351,13 @@ export class CombatEngine {
   }
 
   private bindInputs(): void {
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouseDownL = false;
+      this.mouseDownR = false;
+      this.touchMove.x = 0;
+      this.touchMove.y = 0;
+    });
     window.addEventListener('keydown', (e) => {
       if (this.paused) return;
       this.keys.add(e.code);
