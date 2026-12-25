@@ -7,26 +7,47 @@ import {
   buildIntroLog,
   buildMachineElfEncounter,
   buildMantisEncounter,
-  buildSanctumEncounter,
 } from './data/entities';
 import {
-  BoonDef,
-  BoonSlot,
+  ACTION_ORGANS,
+  CompoundFamily,
+  CompoundOffer,
+  EntityBoonDef,
+  MAX_ORGAN_SLOTS,
+  MAX_SET_SETTING_SLOTS,
   MetaSave,
-  PatronId,
+  ORGAN_IDS,
+  OrganId,
+  PATRON_META,
   RunBuild,
+  SetSettingItemDef,
   WEAPONS,
   WeaponId,
+  attachCompound,
+  attachDmtSeal,
+  attachSetSettingItem,
   computeCombatModifiers,
   createInitialRunBuild,
-  getBoonById,
-  grantBoon,
+  getAllActiveReactions,
+  getDmtSealedCount,
+  getEntityBoonById,
+  getOrganReactions,
+  getSetSettingById,
+  getUnsealedOrgans,
+  grantEntityBoon,
   loadMetaSave,
   saveMetaSave,
 } from './data/roguelikeProgression';
 import { ChamberMode, CombatEngine, ExitPortalSpec, HudState } from './game/combatEngine';
-import { openBoonModal } from './ui/boonModal';
+import {
+  openBoonModal,
+  openDmtSealModal,
+  openEntityBoonModal,
+  openSetSettingModal,
+  openStillnessModal,
+} from './ui/boonModal';
 import { openDialogueModal } from './ui/dialogueModal';
+import { createNeuroLabPanel } from './ui/neuroLabPanel';
 import { openSanctuaryModal } from './ui/sanctuaryModal';
 
 // DOM references
@@ -72,6 +93,7 @@ const modalOverlay = document.getElementById('modal-overlay')!;
 const touchLayer = document.getElementById('touch-layer')!;
 
 const btnStart = document.getElementById('btn-start')!;
+const btnTitleDemo = document.getElementById('btn-title-demo')!;
 const btnTitleSanctuary = document.getElementById('btn-title-sanctuary')!;
 const btnTitleChapters = document.getElementById('btn-title-chapters')!;
 const btnBuild = document.getElementById('btn-build')!;
@@ -84,13 +106,36 @@ const btnMute = document.getElementById('btn-mute')!;
 let meta: MetaSave = loadMetaSave();
 let runBuild: RunBuild = createInitialRunBuild(meta);
 let runSeed = Date.now() & 0xffffff;
+let loopIndex = 1;
 let pathIndex = 0;
 let runTraces = 0;
 let runEgoDeaths = 0;
+let lastExtractionBonus = 0;
 let inRun = false;
+let inSandbox = false;
 let transitioning = false;
-let pendingRouteBonus: 'none' | 'heal' | 'traces' = 'none';
+let pendingRouteBonus: 'none' | 'heal' | 'traces' | 'relic' = 'none';
+let activeChamberRewardRelic = false;
 let touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+function toRoman(n: number): string {
+  const romans: [number, string][] = [
+    [10, 'X'],
+    [9, 'IX'],
+    [5, 'V'],
+    [4, 'IV'],
+    [1, 'I'],
+  ];
+  let rem = Math.max(1, Math.floor(n));
+  let out = '';
+  for (const [val, sym] of romans) {
+    while (rem >= val) {
+      out += sym;
+      rem -= val;
+    }
+  }
+  return out;
+}
 
 function renderTitleWeaponStrip(): void {
   if (!titleWeaponStrip) return;
@@ -130,26 +175,39 @@ function renderTitleWeaponStrip(): void {
 }
 
 function refreshTitleTraces(): void {
-  titleTracesEl.textContent = `◈ ${meta.traces} TRACES`;
+  const bestTag = meta.bestLoop > 0 ? ` · BEST LOOP ${toRoman(meta.bestLoop)}` : '';
+  titleTracesEl.textContent = `◈ ${meta.traces} TRACES${bestTag}`;
   renderTitleWeaponStrip();
 }
 
 function renderLoadoutPips(): void {
-  const slots: BoonSlot[] = ['slash', 'cast', 'ego', 'dash'];
-  for (const slot of slots) {
-    const el = document.getElementById(`pips-${slot}`);
+  for (const organId of ORGAN_IDS) {
+    const el = document.getElementById(`pips-${organId}`);
     if (!el) continue;
-    let totalRanks = 0;
-    for (const [id, rank] of Object.entries(runBuild.boons)) {
-      const def = getBoonById(id);
-      if (def && def.slot === slot) totalRanks += rank;
-    }
+    const org = runBuild.organs[organId];
     el.innerHTML = '';
-    const cap = Math.min(6, totalRanks);
-    for (let i = 0; i < cap; i++) {
+    for (const fam of org.slots) {
       const pip = document.createElement('span');
-      pip.className = slot === 'ego' ? 'vc-pip hyper' : 'vc-pip';
+      pip.className = 'vc-pip';
+      pip.style.background = PATRON_META[fam].accent;
       el.appendChild(pip);
+    }
+    if (org.dmtSeal) {
+      const sealPip = document.createElement('span');
+      sealPip.className = 'vc-pip hyper';
+      sealPip.style.background = '#ffd54f';
+      el.appendChild(sealPip);
+    }
+  }
+  const egoEl = document.getElementById('pips-ego');
+  if (egoEl) {
+    egoEl.innerHTML = '';
+    const sealed = getDmtSealedCount(runBuild);
+    for (let i = 0; i < sealed; i++) {
+      const pip = document.createElement('span');
+      pip.className = 'vc-pip hyper';
+      pip.style.background = '#ffd54f';
+      egoEl.appendChild(pip);
     }
   }
 }
@@ -163,10 +221,10 @@ function updateHud(hud: HudState): void {
   comboPipsEl.textContent = hud.comboStep === 3 ? '●●★' : hud.comboStep === 2 ? '●●○' : '●○○';
   slashWeaponLabelEl.textContent =
     hud.weaponId === 'daggers'
-      ? 'TWIN-DAGGERS'
+      ? 'ASTRAL PENDULUM'
       : hud.weaponId === 'scythe'
-      ? 'SCYTHE'
-      : 'PRISM BLADE';
+      ? 'VOID SCYTHE'
+      : 'TUNING ROD';
   hudSlashChip.classList.toggle('combo-finisher', hud.comboStep === 3);
 
   const castDots =
@@ -181,32 +239,47 @@ function updateHud(hud: HudState): void {
   barThresh.style.width = `${tPct}%`;
   const holdSecs = (hud.egoHoldRatio * 5.5).toFixed(1);
   const phaseLabel = hud.egoReady
-    ? `✦ EGO DEATH · ${holdSecs}s`
+    ? `${hud.fullDissolution ? '✦ DISSOLUTION' : '✦ EGO DEATH'} · ${holdSecs}s`
     : hud.phase === 'breakthrough'
     ? `BREAKTHROUGH · ${tPct}%`
     : hud.phase === 'crossing'
-    ? `CROSSING · ${tPct}%`
-    : `BASELINE · ${tPct}%`;
+    ? `THRESHOLD · ${tPct}%/${hud.thresholdCap}%`
+    : `CARRIER · ${tPct}%/${hud.thresholdCap}%`;
   valThresh.textContent = phaseLabel;
 
   egoChargeFill.style.height = `${tPct}%`;
-  egoChipLabel.textContent = hud.egoReady ? `✦ EGO (${holdSecs}s)` : `✦ EGO ${tPct}%`;
+  egoChipLabel.textContent = !hud.egoDeathUnlocked
+    ? `✦ LOCKED (${hud.dmtSealedCount}/2 DMT)`
+    : hud.egoReady
+      ? `✦ ${hud.fullDissolution ? 'DISSOLVE' : 'EGO'} (${holdSecs}s)`
+      : `✦ EGO ${tPct}%`;
   hudEgoChip.classList.toggle('ready', hud.egoReady);
 
   tEgoFill.style.width = `${tPct}%`;
-  tEgoLabel.textContent = hud.egoReady ? '✦ EGO DEATH!!' : `✦ EGO ${tPct}%`;
+  tEgoLabel.textContent = !hud.egoDeathUnlocked
+    ? `✦ ${hud.dmtSealedCount}/2 DMT`
+    : hud.egoReady
+      ? '✦ EGO DEATH!!'
+      : `✦ EGO ${tPct}%`;
   tEgoBtn.classList.toggle('ready', hud.egoReady);
 
-  const curNode = CHAPTER_1_PATH[pathIndex];
-  hudChap.textContent = `CH. I · ${pathIndex + 1}/${CHAPTER_1_PATH.length}`;
-  hudRoom.textContent = curNode ? curNode.title : hud.stageName;
-  hudWave.textContent = hud.bossName
-    ? curNode?.type === 'miniboss'
-      ? 'MID-BOSS'
-      : 'GUARDIAN'
-    : hud.waveCount === 0
-    ? 'SANCTUM'
-    : `WAVE ${hud.waveIndex}/${hud.waveCount}`;
+  if (hud.isSandbox) {
+    hudChap.textContent = 'NEURO-LAB';
+    hudRoom.textContent = 'INFINITE-HP DUMMY SANDBOX';
+    hudWave.textContent = `DPS ${hud.sandboxDps}`;
+    neuroLab.updateHudMetrics(hud);
+  } else {
+    const curNode = CHAPTER_1_PATH[pathIndex];
+    hudChap.textContent = `LOOP ${toRoman(loopIndex)} · ${pathIndex + 1}/${CHAPTER_1_PATH.length}`;
+    hudRoom.textContent = curNode ? curNode.title : hud.stageName;
+    hudWave.textContent = hud.bossName
+      ? curNode?.type === 'miniboss'
+        ? 'MID-BOSS'
+        : 'GUARDIAN'
+      : hud.waveCount === 0
+      ? 'SANCTUM'
+      : `WAVE ${hud.waveIndex}/${hud.waveCount}`;
+  }
   hudSync.textContent = `SYNC ×${hud.syncMult.toFixed(1)}`;
   hudTraces.textContent = `◈ ${meta.traces + runTraces + hud.traces}`;
 
@@ -254,71 +327,112 @@ function transitionWithCurtain(
   }, 420);
 }
 
+function getExtractionBonusRate(): number {
+  // +50% after Loop I, +65% after Loop II, +80% after Loop III, etc.
+  return 0.5 + (loopIndex - 1) * 0.15;
+}
+
+function openPostBossPortals(): void {
+  const nextRoman = toRoman(loopIndex + 1);
+  const bonusRate = getExtractionBonusRate();
+  const bonusPct = Math.round(bonusRate * 100);
+  const bonusTraces = Math.max(30, Math.round(runTraces * bonusRate));
+
+  const specs: ExitPortalSpec[] = [
+    {
+      id: 'portal_next_loop',
+      label: `→ ENTER LOOP ${nextRoman}`,
+      sublabel: `STRONGER FOES · +35% TRACES · +35% HP BREATHER`,
+      accent: '#ff168a',
+    },
+    {
+      id: 'portal_extract',
+      label: `✦ EXTRACT & BANK (+${bonusPct}%)`,
+      sublabel: `SAFE EXTRACTION · +${bonusTraces} BONUS TRACES`,
+      accent: '#34f5a8',
+    },
+  ];
+
+  engine.setPaused(false);
+  audio.setMusicMode('explore');
+  engine.openExitPortals(specs);
+}
+
 function openNextPortals(): void {
   const next = CHAPTER_1_PATH[pathIndex + 1];
   if (!next) {
-    showRunSummary(true);
+    openPostBossPortals();
     return;
   }
 
   const specs: ExitPortalSpec[] = [];
   if (next.type === 'combat') {
     const mods = computeCombatModifiers(runBuild, meta);
-    const injured = engine.getPlayerHp() < mods.maxHp * 0.85;
+    const injured = engine.getPlayerHp() < mods.maxHp * 0.78;
+    const allSealed = getUnsealedOrgans(runBuild).length === 0;
+    const canOfferRelic = runBuild.items.length < MAX_SET_SETTING_SLOTS && pathIndex % 2 === 0;
+
     specs.push({
       id: 'route_standard',
       label: `✦ ${next.title}`,
-      sublabel: 'STANDARD THRESHOLD · +PATRON BOON',
+      sublabel: allSealed ? 'DMT RESONANCE CHAMBER' : 'COMPOUND CHAMBER',
       accent: '#00e5ff',
     });
-    specs.push(
-      injured
-        ? {
-            id: 'route_heal',
-            label: `♥ RECOVERY ROUTE`,
-            sublabel: `${next.title} · +30 HP ON ENTRY`,
-            accent: '#34f5a8',
-          }
-        : {
-            id: 'route_traces',
-            label: `◈ TRACE VAULT ROUTE`,
-            sublabel: `${next.title} · +35 TRACES ON ENTRY`,
-            accent: '#ffd500',
-          }
-    );
+    if (injured) {
+      specs.push({
+        id: 'route_heal',
+        label: `♥ RECOVERY ROUTE`,
+        sublabel: `${next.title} · +35 HP ON ENTRY`,
+        accent: '#34f5a8',
+      });
+    } else if (canOfferRelic) {
+      specs.push({
+        id: 'route_relic',
+        label: `◯ SET & SETTING ROUTE`,
+        sublabel: `${next.title} · RELIC SHRINE ON CLEAR`,
+        accent: '#ffd54f',
+      });
+    } else {
+      specs.push({
+        id: 'route_traces',
+        label: `◈ ELITE TRACE VAULT`,
+        sublabel: `${next.title} · +45 TRACES · +1 ELITE`,
+        accent: '#ffd500',
+      });
+    }
   } else if (next.type === 'mantis') {
     specs.push({
       id: 'route_standard',
       label: '☤ OBSERVATION SLIT 04',
-      sublabel: 'MANTIS LAB OBSERVER ENCOUNTER',
-      accent: '#34f5a8',
+      sublabel: 'MANTIS OBSERVER · 3 UNIQUE BLESSINGS',
+      accent: '#2ef2ff',
     });
   } else if (next.type === 'elf') {
     specs.push({
       id: 'route_standard',
-      label: '✦ CHRYSANTHEMUM FOLD',
-      sublabel: 'MACHINE ELF SIGNAL DETECTED',
-      accent: '#ff168a',
+      label: '✦ FOLDING RAFTERS',
+      sublabel: 'MACHINE ELVES · 3 UNIQUE TOYS',
+      accent: '#ff33b8',
     });
   } else if (next.type === 'miniboss') {
     specs.push({
       id: 'route_standard',
       label: '⚠ MID-BOSS GATE',
-      sublabel: 'THE CALIBRATOR · HIGH-TIER BOON',
+      sublabel: `THE CALIBRATOR · SET & SETTING RELIC`,
       accent: '#ffd500',
     });
   } else if (next.type === 'sanctum') {
     specs.push({
       id: 'route_standard',
-      label: '♥ THRESHOLD SANCTUM',
-      sublabel: 'RESTORE & PREPARE BEFORE GUARDIAN',
+      label: '♥ THE STILLNESS',
+      sublabel: 'HEAL, RELIC OR COMPOUND BEFORE GUARDIAN',
       accent: '#34f5a8',
     });
   } else if (next.type === 'boss') {
     specs.push({
       id: 'route_standard',
       label: '⚠ GUARDIAN GATE',
-      sublabel: 'CHAPTER I BOSS · THE DEFAULT MODE',
+      sublabel: `THE DEFAULT MODE (LOOP ${toRoman(loopIndex)}) · DROPS DMT`,
       accent: '#ff168a',
     });
   }
@@ -328,6 +442,60 @@ function openNextPortals(): void {
   engine.openExitPortals(specs);
 }
 
+function openCompoundDraftFlow(tracesEarned: number, titleOverride?: string): void {
+  const families: CompoundFamily[] = ['psychedelic', 'dissociative', 'stimulant'];
+  const familyBias: CompoundFamily = families[(pathIndex + loopIndex) % families.length];
+  const allSealed = getUnsealedOrgans(runBuild).length === 0;
+
+  openBoonModal({
+    build: runBuild,
+    title:
+      titleOverride ??
+      (allSealed ? '✦ DMT RESONANCE · AMPLIFY SEALED ORGAN' : 'RELIC CLAIMED · ATTACH A COMPOUND'),
+    subtitle: allSealed
+      ? `+${tracesEarned} TRACES BANKED · BOOST A SEALED ORGAN BY +20% (OR SALVAGE)`
+      : `+${tracesEarned} TRACES BANKED · SLOT INTO AN ORGAN OR SALVAGE TO KEEP SLOTS EMPTY FOR DMT`,
+    familyBias,
+    onPick: (offer: CompoundOffer) => {
+      audio.sfxUi(true);
+      attachCompound(runBuild, offer.organ, offer.family);
+      renderLoadoutPips();
+      engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+      openNextPortals();
+    },
+    onSalvage: (bonusTraces: number, healHp: number) => {
+      runTraces += bonusTraces;
+      meta.traces += bonusTraces;
+      saveMetaSave(meta);
+      refreshTitleTraces();
+      engine.healPlayer(healHp);
+      openNextPortals();
+    },
+  });
+}
+
+function openRelicDraftFlow(title: string, subtitle: string): void {
+  openSetSettingModal({
+    build: runBuild,
+    title,
+    subtitle,
+    onPick: (item: SetSettingItemDef) => {
+      audio.sfxUi(true);
+      attachSetSettingItem(runBuild, item.id);
+      renderLoadoutPips();
+      engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+      openNextPortals();
+    },
+    onSalvage: (bonusTraces: number) => {
+      runTraces += bonusTraces;
+      meta.traces += bonusTraces;
+      saveMetaSave(meta);
+      refreshTitleTraces();
+      openNextPortals();
+    },
+  });
+}
+
 const engine = new CombatEngine(canvas, {
   onHudUpdate: updateHud,
   onRelicClaimed: ({ tracesEarned, egoDeaths, kind }) => {
@@ -335,47 +503,93 @@ const engine = new CombatEngine(canvas, {
     runEgoDeaths += egoDeaths;
     meta.traces += tracesEarned;
     meta.totalEgoDeaths += egoDeaths;
-    meta.bestChamber = Math.max(meta.bestChamber, pathIndex + 1);
+    meta.bestChamber = Math.max(meta.bestChamber, (loopIndex - 1) * CHAPTER_1_PATH.length + pathIndex + 1);
     saveMetaSave(meta);
     refreshTitleTraces();
 
     engine.setPaused(true);
 
     if (kind === 'fountain') {
-      // Calm Sanctum Healing Fountain + Pre-Boss Threshold Log
+      // Calm Sanctum Pre-Boss Preparation (Boon-style 3-card window!)
       audio.setMusicMode('entity');
-      openDialogueModal(buildSanctumEncounter(), (choice) => {
-        applyDialogueChoice(choice);
-        openNextPortals();
+      const mods = computeCombatModifiers(runBuild, meta);
+      openStillnessModal({
+        build: runBuild,
+        maxHp: mods.maxHp,
+        curHp: engine.getPlayerHp(),
+        allSealed: getUnsealedOrgans(runBuild).length === 0,
+        onHeal: (healHp, bonusTraces) => {
+          engine.healPlayer(healHp);
+          runTraces += bonusTraces;
+          meta.traces += bonusTraces;
+          saveMetaSave(meta);
+          refreshTitleTraces();
+          openNextPortals();
+        },
+        onPickRelic: () => {
+          openRelicDraftFlow(
+            'THE STILLNESS · SET & SETTING SHRINE',
+            'PERMANENTLY LOCK 1 RELIC INTO YOUR 5 SLOTS (OR SALVAGE)'
+          );
+        },
+        onPickCompound: () => {
+          openCompoundDraftFlow(0, 'THE STILLNESS · FINAL DOSE');
+        },
       });
       return;
     }
 
-    // Physical Boon Relic Claimed -> Draft a Boon, then open physical 3D Exit Portals!
     audio.setMusicMode('explore');
     const node = CHAPTER_1_PATH[pathIndex];
-    const patronBias: PatronId =
-      node?.type === 'miniboss' ? 'elf' : pathIndex % 2 === 0 ? 'log' : 'mantis';
-    openBoonModal({
-      build: runBuild,
-      title:
+    if (node?.type === 'miniboss' || activeChamberRewardRelic) {
+      activeChamberRewardRelic = false;
+      openRelicDraftFlow(
         node?.type === 'miniboss'
-          ? 'SENTINEL DEFEATED · SELECT RARE BOON'
-          : 'RELIC CLAIMED · SELECT A BOON',
-      subtitle: `+${tracesEarned} TRACES BANKED · CHOOSE ONE UPGRADE, THEN STEP THROUGH A GATE`,
-      patronBias,
-      onPick: (boon: BoonDef) => {
-        audio.sfxUi(true);
-        grantBoon(runBuild, boon.id);
-        renderLoadoutPips();
-        engine.applyModifiers(computeCombatModifiers(runBuild, meta));
-        openNextPortals();
-      },
-    });
+          ? 'MID-BOSS DEFEATED · SET & SETTING RELIC'
+          : 'RELIC SHRINE CLEARED · SET & SETTING RELIC',
+        `+${tracesEarned} TRACES BANKED · PERMANENTLY LOCK 1 RELIC INTO YOUR 5 SLOTS (OR SALVAGE)`
+      );
+      return;
+    }
+
+    openCompoundDraftFlow(tracesEarned);
   },
   onPortalEntered: (portalId: string) => {
+    if (portalId === 'portal_extract') {
+      const bonusRate = getExtractionBonusRate();
+      lastExtractionBonus = Math.max(30, Math.round(runTraces * bonusRate));
+      runTraces += lastExtractionBonus;
+      meta.traces += lastExtractionBonus;
+      meta.victories += 1;
+      meta.bestLoop = Math.max(meta.bestLoop, loopIndex);
+      saveMetaSave(meta);
+      refreshTitleTraces();
+      audio.setMusicMode('title');
+      showRunSummary(true);
+      return;
+    }
+
+    if (portalId === 'portal_next_loop') {
+      // Advance into the next Endless Loop with scaled enemies & a 35% HP breather!
+      loopIndex += 1;
+      pathIndex = 0;
+      runSeed = (Date.now() ^ Math.floor(Math.random() * 1e6) ^ (loopIndex * 7919)) >>> 0;
+      pendingRouteBonus = 'none';
+      activeChamberRewardRelic = false;
+      const mods = computeCombatModifiers(runBuild, meta);
+      engine.healPlayer(Math.round(mods.maxHp * 0.35));
+      enterCurrentChamber(true);
+      return;
+    }
+
     pendingRouteBonus =
-      portalId === 'route_heal' ? 'heal' : portalId === 'route_traces' ? 'traces' : 'none';
+      portalId === 'route_heal'
+        ? 'heal'
+        : portalId === 'route_traces'
+          ? 'traces'
+          : portalId === 'route_relic'
+            ? 'relic'
+            : 'none';
     advancePath();
   },
   onBossDefeated: ({ tracesEarned, egoDeaths }) => {
@@ -383,12 +597,50 @@ const engine = new CombatEngine(canvas, {
     runEgoDeaths += egoDeaths;
     meta.traces += tracesEarned;
     meta.totalEgoDeaths += egoDeaths;
-    meta.bestChamber = CHAPTER_1_PATH.length;
-    meta.victories += 1;
+    meta.bestLoop = Math.max(meta.bestLoop, loopIndex);
+    meta.bestChamber = Math.max(meta.bestChamber, loopIndex * CHAPTER_1_PATH.length);
     saveMetaSave(meta);
     refreshTitleTraces();
     audio.setMusicMode('explore');
-    showRunSummary(true);
+    engine.setPaused(true);
+
+    const unsealed = getUnsealedOrgans(runBuild);
+    if (unsealed.length > 0) {
+      openDmtSealModal({
+        build: runBuild,
+        title: `✦ LOOP ${toRoman(loopIndex)} GUARDIAN SHATTERED · DMT SEAL`,
+        subtitle:
+          'SEAL AN ACTION ORGAN WITH DMT · THEN CHOOSE: ENTER NEXT LOOP OR EXTRACT WITH BONUS TRACES',
+        onSeal: (organId: OrganId) => {
+          attachDmtSeal(runBuild, organId);
+          renderLoadoutPips();
+          engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+          openPostBossPortals();
+        },
+      });
+    } else {
+      // Loop 4+: all 3 organs are sealed — grant a high-tier DMT Resonance Surge before portals!
+      openBoonModal({
+        build: runBuild,
+        title: `✦ LOOP ${toRoman(loopIndex)} GUARDIAN SHATTERED · DMT RESONANCE`,
+        subtitle: 'ALL 3 ORGANS SEALED · AMPLIFY A SEALED ORGAN (+20%), THEN CHOOSE LOOP OR EXTRACT',
+        onPick: (offer: CompoundOffer) => {
+          audio.sfxParry();
+          attachCompound(runBuild, offer.organ, offer.family);
+          renderLoadoutPips();
+          engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+          openPostBossPortals();
+        },
+        onSalvage: (bonusTraces: number, healHp: number) => {
+          runTraces += bonusTraces;
+          meta.traces += bonusTraces;
+          saveMetaSave(meta);
+          refreshTitleTraces();
+          engine.healPlayer(healHp);
+          openPostBossPortals();
+        },
+      });
+    }
   },
   onPlayerDefeated: ({ tracesEarned, egoDeaths }) => {
     runTraces += tracesEarned;
@@ -398,21 +650,98 @@ const engine = new CombatEngine(canvas, {
     saveMetaSave(meta);
     refreshTitleTraces();
     audio.setMusicMode('title');
+    lastExtractionBonus = 0;
     showRunSummary(false);
+  },
+});
+
+const neuroLab = createNeuroLabPanel({
+  onBuildChanged: (updatedBuild) => {
+    runBuild = updatedBuild;
+    renderLoadoutPips();
+    engine.applyModifiers(computeCombatModifiers(runBuild, meta), false);
+  },
+  onWeaponChanged: (weaponId) => {
+    meta.selectedWeapon = weaponId;
+    engine.applyModifiers(computeCombatModifiers(runBuild, meta), false);
+  },
+  onTargetOptsChanged: (opts) => {
+    engine.configureSandboxTargets(opts);
+  },
+  onFillSurge: () => {
+    const mods = computeCombatModifiers(runBuild, meta);
+    engine.debugSetThreshold(mods.thresholdCap);
+  },
+  onSelfDamage: () => {
+    engine.sandboxDamageSelf(40);
+  },
+  onFlipDimmer: () => {
+    runBuild.chamberCounter += 1;
+    engine.applyModifiers(computeCombatModifiers(runBuild, meta), false);
+  },
+  onResetDps: () => {
+    engine.sandboxResetDps();
+  },
+  onExit: () => {
+    exitNeuroLabToTitle();
   },
 });
 
 engine.startLoop();
 
+function exitNeuroLabToTitle(): void {
+  inSandbox = false;
+  inRun = false;
+  neuroLab.close();
+  engine.setPaused(true);
+  hudTop.classList.add('hidden');
+  hudBottom.classList.add('hidden');
+  bossBar.classList.add('hidden');
+  touchLayer.classList.add('hidden');
+  modalOverlay.classList.add('hidden');
+  titleOverlay.classList.remove('hidden');
+  audio.setMusicMode('title');
+}
+
+function startNeuroLabDemo(): void {
+  audio.unlock();
+  audio.sfxUi(true);
+  inSandbox = true;
+  inRun = true;
+  loopIndex = 1;
+  runTraces = 0;
+  runEgoDeaths = 0;
+  runBuild = createInitialRunBuild(meta);
+
+  titleOverlay.classList.add('hidden');
+  modalOverlay.classList.add('hidden');
+  bossBar.classList.add('hidden');
+  hudTop.classList.remove('hidden');
+  hudBottom.classList.remove('hidden');
+  syncTouchUI();
+
+  const mods = computeCombatModifiers(runBuild, meta);
+  engine.loadSandbox(mods, { armored: false, cluster: false, turret: false, crystals: true });
+  engine.setPaused(false);
+  audio.setMusicMode('explore');
+  renderLoadoutPips();
+  neuroLab.open(runBuild, meta.selectedWeapon);
+}
+
 function startNewRun(): void {
   audio.unlock();
   audio.sfxUi(true);
+  inSandbox = false;
+  neuroLab.close();
   inRun = true;
   runSeed = (Date.now() ^ Math.floor(Math.random() * 1e6)) >>> 0;
+  loopIndex = 1;
   pathIndex = 0;
   runTraces = 0;
   runEgoDeaths = 0;
+  lastExtractionBonus = 0;
   pendingRouteBonus = 'none';
+  activeChamberRewardRelic = false;
   runBuild = createInitialRunBuild(meta);
   meta.runsPlayed += 1;
   saveMetaSave(meta);
@@ -430,7 +759,7 @@ function startNewRun(): void {
 
   const first = CHAPTER_1_PATH[0];
   if (meta.runsPlayed === 1) {
-    engine.loadChamber(0, runSeed, 'combat', first.waves ?? 2, mods);
+    engine.loadChamber(0, runSeed, 'combat', first.waves ?? 2, mods, 1, 0);
     engine.setPaused(true);
     audio.setMusicMode('entity');
     openDialogueModal(buildIntroLog(), (choice) => {
@@ -446,7 +775,7 @@ function startNewRun(): void {
 function advancePath(): void {
   pathIndex++;
   if (pathIndex >= CHAPTER_1_PATH.length) {
-    showRunSummary(true);
+    openPostBossPortals();
     return;
   }
   enterCurrentChamber(true);
@@ -454,15 +783,24 @@ function advancePath(): void {
 
 function enterCurrentChamber(withCurtain = true): void {
   const node = CHAPTER_1_PATH[pathIndex];
+  runBuild.chamberCounter += 1; // Alternates Dimmer Switch DIM/BRIGHT every room!
   const mods = computeCombatModifiers(runBuild, meta);
-  const kicker = `CHAPTER I · CHAMBER ${pathIndex + 1} OF ${CHAPTER_1_PATH.length}`;
+  const kicker = `LOOP ${toRoman(loopIndex)} · CHAMBER ${pathIndex + 1} OF ${CHAPTER_1_PATH.length}`;
+  const subText =
+    loopIndex > 1 && node.type === 'boss'
+      ? `Loop ${toRoman(loopIndex)} Guardian · Escalating Resonance`
+      : node.subtitle;
 
   const loadNow = () => {
+    activeChamberRewardRelic = pendingRouteBonus === 'relic';
+    const bonusElites = pendingRouteBonus === 'traces' ? 1 : 0;
+
     if (node.type === 'mantis' || node.type === 'elf') {
       // Load calm quiet arena backdrop underneath the entity encounter!
-      engine.loadChamber(pathIndex, runSeed, 'calm', 0, mods);
+      engine.loadChamber(pathIndex, runSeed, 'calm', 0, mods, loopIndex, 0);
       engine.setPaused(true);
       audio.setMusicMode('entity');
+      pendingRouteBonus = 'none';
       return;
     }
 
@@ -476,15 +814,16 @@ function enterCurrentChamber(withCurtain = true): void {
         : 'combat';
 
     audio.setMusicMode(mode === 'boss' || mode === 'miniboss' ? 'boss' : mode === 'sanctum' ? 'explore' : 'combat');
-    engine.loadChamber(pathIndex, runSeed, mode, node.waves ?? 3, mods);
+    engine.loadChamber(pathIndex, runSeed, mode, node.waves ?? 3, mods, loopIndex, bonusElites);
     engine.setPaused(true);
 
     // Apply chosen portal route entry reward cleanly!
     if (pendingRouteBonus === 'heal') {
-      engine.healPlayer(30);
+      engine.healPlayer(35);
     } else if (pendingRouteBonus === 'traces') {
-      runTraces += 35;
-      meta.traces += 35;
+      const vaultBonus = Math.round(45 * (1 + (loopIndex - 1) * 0.35));
+      runTraces += vaultBonus;
+      meta.traces += vaultBonus;
       saveMetaSave(meta);
       refreshTitleTraces();
     }
@@ -493,13 +832,34 @@ function enterCurrentChamber(withCurtain = true): void {
 
   const afterCurtain = () => {
     if (node.type === 'mantis' || node.type === 'elf') {
+      const patron = node.type;
       const enc =
-        node.type === 'mantis'
-          ? buildMantisEncounter()
-          : buildMachineElfEncounter(Math.random() < 0.45);
+        patron === 'mantis'
+          ? buildMantisEncounter(loopIndex)
+          : buildMachineElfEncounter(Math.random() < 0.45, loopIndex);
       openDialogueModal(enc, (choice) => {
         applyDialogueChoice(choice);
-        openNextPortals();
+        openEntityBoonModal({
+          build: runBuild,
+          patron,
+          onPick: (boon: EntityBoonDef) => {
+            grantEntityBoon(runBuild, boon.id);
+            renderLoadoutPips();
+            engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+            if (boon.id === 'mantis_calm') {
+              engine.healPlayer(30);
+            }
+            openNextPortals();
+          },
+          onSalvage: (bonusTraces: number, healHp: number) => {
+            runTraces += bonusTraces;
+            meta.traces += bonusTraces;
+            saveMetaSave(meta);
+            refreshTitleTraces();
+            engine.healPlayer(healHp);
+            openNextPortals();
+          },
+        });
       });
     } else {
       engine.setPaused(false);
@@ -507,7 +867,7 @@ function enterCurrentChamber(withCurtain = true): void {
   };
 
   if (withCurtain) {
-    transitionWithCurtain(kicker, node.title, node.subtitle, loadNow, afterCurtain);
+    transitionWithCurtain(kicker, node.title, subText, loadNow, afterCurtain);
   } else {
     loadNow();
     afterCurtain();
@@ -516,11 +876,6 @@ function enterCurrentChamber(withCurtain = true): void {
 
 function applyDialogueChoice(choice: DialogueChoice): void {
   runBuild.alignment += choice.alignmentDelta;
-  if (choice.grantBoonId) {
-    grantBoon(runBuild, choice.grantBoonId);
-    renderLoadoutPips();
-    engine.applyModifiers(computeCombatModifiers(runBuild, meta));
-  }
   if (choice.healHp) {
     engine.healPlayer(choice.healHp);
   }
@@ -532,34 +887,37 @@ function applyDialogueChoice(choice: DialogueChoice): void {
   }
 }
 
-function showRunSummary(victory: boolean): void {
+function showRunSummary(extracted: boolean): void {
   inRun = false;
+  inSandbox = false;
+  neuroLab.close();
   engine.setPaused(true);
-  const boonCount = Object.values(runBuild.boons).reduce((a, b) => a + b, 0);
-  const lean =
-    runBuild.alignment < 0
-      ? 'NEUROCHEMISTRY (LUCID)'
-      : runBuild.alignment > 0
-      ? 'EXTRADIMENSIONAL (CONTACT)'
-      : 'BALANCED THRESHOLD';
+  const compCount = ORGAN_IDS.reduce((acc, id) => acc + runBuild.organs[id].slots.length, 0);
+  const dmtCount = getDmtSealedCount(runBuild);
+  const blessingCount = Object.values(runBuild.entityBoons ?? {}).reduce((a, b) => a + (b ?? 0), 0);
+  const loopLabel = `LOOP ${toRoman(loopIndex)} · ROOM ${pathIndex + 1}/${CHAPTER_1_PATH.length}`;
 
   modalOverlay.innerHTML = `
     <div class="zine-modal">
       <div class="zm-head">
-        <div class="zm-title">${victory ? 'CHAPTER I CLEARED · THE DEFAULT MODE SHATTERED' : 'SIGNAL LOST · RETURNED TO THRESHOLD'}</div>
+        <div class="zm-title">${
+          extracted
+            ? `✦ EXTRACTED AFTER LOOP ${toRoman(loopIndex)} · TRACES BANKED`
+            : `SIGNAL LOST · ${loopLabel}`
+        }</div>
       </div>
       <p style="font-size:13px;line-height:1.5;font-weight:700;margin-bottom:8px;">
         ${
-          victory
-            ? 'The monolithic guardian fractures into prism glass. Beyond the observation slit, Chapter II: The Chrysanthemum hums in waiting.'
-            : 'Your consciousness snaps back to baseline—but every Resonance Trace you harvested stays permanently etched into the Threshold Sanctuary.'
+          extracted
+            ? `You pulled cleanly out of the Waiting Room after shattering The Default Mode (Loop ${toRoman(loopIndex)}), banking +${lastExtractionBonus} Bonus Extraction Traces into the Sanctuary.`
+            : 'Your consciousness snaps back to baseline—every Resonance Trace you harvested stays permanently etched into the Threshold Sanctuary.'
         }
       </p>
       <div class="zm-stats">
         <div class="zm-stat"><small>TRACES BANKED</small><b>+${runTraces} (◈ ${meta.traces})</b></div>
-        <div class="zm-stat"><small>EGO DEATHS</small><b>${runEgoDeaths}</b></div>
-        <div class="zm-stat"><small>BOON RANKS</small><b>${boonCount}</b></div>
-        <div class="zm-stat"><small>THESIS LEAN</small><b style="font-size:13px">${lean}</b></div>
+        <div class="zm-stat"><small>LOOP REACHED</small><b>LOOP ${toRoman(loopIndex)} (BEST ${toRoman(Math.max(1, meta.bestLoop || loopIndex))})</b></div>
+        <div class="zm-stat"><small>COMPOUNDS / DMT</small><b>${compCount} / ${dmtCount}✦</b></div>
+        <div class="zm-stat"><small>RELICS / BLESSINGS</small><b>${runBuild.items.length}/5 · ${blessingCount}★</b></div>
       </div>
       <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
         <button class="zine-btn accent big" id="sum-sanctuary">SPEND TRACES (SANCTUARY)</button>
@@ -579,7 +937,7 @@ function showRunSummary(victory: boolean): void {
         meta = updated;
         refreshTitleTraces();
       },
-      onClose: () => showRunSummary(victory),
+      onClose: () => showRunSummary(extracted),
     });
   });
   document.getElementById('sum-retry')!.addEventListener('click', () => {
@@ -630,32 +988,62 @@ function showChaptersModal(): void {
 
 function showBuildInspectorModal(): void {
   if (!inRun) return;
+  if (inSandbox) {
+    neuroLab.toggleDrawer();
+    return;
+  }
   engine.setPaused(true);
-  const entries = Object.entries(runBuild.boons);
+  const reactions = getAllActiveReactions(runBuild);
+  const organCards = ORGAN_IDS.map((id) => {
+    const def = ACTION_ORGANS[id];
+    const org = runBuild.organs[id];
+    const rxs = getOrganReactions(id, org);
+    const slotText =
+      org.slots.length > 0
+        ? org.slots.map((f) => PATRON_META[f].shortLabel).join(' + ')
+        : 'EMPTY';
+    return `<div class="zm-card">
+      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:10px;">
+        <span style="color:${def.accent};">${def.shortName} · ${def.name}</span>
+        <span>${org.dmtSeal ? `✦ DMT T${org.dmtSeal.tier}` : `${org.slots.length}/${MAX_ORGAN_SLOTS}`}</span>
+      </div>
+      <div style="font-weight:900;font-size:13px;margin:3px 0;">${slotText}</div>
+      <div style="font-size:11px;">${rxs.length > 0 ? rxs.map((r) => `⚡ ${r.name}: ${r.desc}`).join('<br/>') : 'Mix 2+ families for a Reaction, or leave slots empty for DMT.'}</div>
+    </div>`;
+  }).join('');
+
+  const itemCards = runBuild.items
+    .map((id) => {
+      const it = getSetSettingById(id);
+      if (!it) return '';
+      return `<div class="zm-card">
+        <div style="font-weight:900;font-size:10px;color:${it.accent};">${it.category.toUpperCase()} · ${it.tagline}</div>
+        <div style="font-weight:900;font-size:13px;margin:2px 0;">${it.symbol} ${it.name}</div>
+        <div style="font-size:11px;">${it.desc}</div>
+      </div>`;
+    })
+    .join('');
+
+  const entityEntries = Object.entries(runBuild.entityBoons ?? {}).filter(([, r]) => (r ?? 0) > 0);
+  const entityCards = entityEntries
+    .map(([id, rank]) => {
+      const def = getEntityBoonById(id as EntityBoonDef['id']);
+      if (!def) return '';
+      return `<div class="zm-card">
+        <div style="font-weight:900;font-size:10px;color:${def.accent};">${def.patron.toUpperCase()} BLESSING · RANK ${rank}</div>
+        <div style="font-weight:900;font-size:13px;margin:2px 0;">${def.symbol} ${def.name}</div>
+        <div style="font-size:11px;">${def.effectPerStack}</div>
+      </div>`;
+    })
+    .join('');
+
   modalOverlay.innerHTML = `
     <div class="zine-modal">
       <div class="zm-head">
-        <div class="zm-title">ACTIVE RUN BOONS (${entries.length}) · REROLLS: ${runBuild.rerollsLeft}</div>
+        <div class="zm-title">LOOP ${toRoman(loopIndex)} BUILD · REACTIONS: ${reactions.length} · RELICS: ${runBuild.items.length}/5 · BLESSINGS: ${entityEntries.length}</div>
         <button class="zine-btn" id="close-boon-list">RESUME</button>
       </div>
-      ${
-        entries.length === 0
-          ? `<p style="font-size:13px;font-weight:700;padding:12px 0;">No Boons drafted yet. Clear this chamber or speak with an Entity to draft your first Boon!</p>`
-          : `<div class="zm-grid">${entries
-              .map(([id, rank]) => {
-                const b = getBoonById(id);
-                if (!b) return '';
-                return `<div class="zm-card">
-                  <div style="display:flex;justify-content:space-between;font-weight:900;font-size:10px;letter-spacing:1px;">
-                    <span style="color:#ff168a;">${b.slot.toUpperCase()}</span>
-                    <span>RANK ${rank}/${b.maxRank}</span>
-                  </div>
-                  <div style="font-weight:900;font-size:14px;margin:2px 0;">${b.name}</div>
-                  <div>${b.rankDetails[Math.min(rank - 1, 2)]}</div>
-                </div>`;
-              })
-              .join('')}</div>`
-      }
+      <div class="zm-grid">${organCards}${entityCards}${itemCards}</div>
     </div>
   `;
   modalOverlay.classList.remove('hidden');
@@ -668,6 +1056,14 @@ function showBuildInspectorModal(): void {
 
 // Button event bindings
 btnStart.addEventListener('click', startNewRun);
+btnTitleDemo.addEventListener('click', startNeuroLabDemo);
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Tab' && inSandbox) {
+    e.preventDefault();
+    neuroLab.toggleDrawer();
+  }
+});
 
 btnTitleSanctuary.addEventListener('click', () => {
   audio.unlock();
@@ -842,8 +1238,29 @@ syncTouchUI();
   },
   triggerFinisher: () => engine.debugTriggerFinisher(),
   openPortalsDemo: () => openNextPortals(),
+  openPostBossPortalsDemo: () => openPostBossPortals(),
+  openMantisBoonDemo: () =>
+    openEntityBoonModal({
+      build: runBuild,
+      patron: 'mantis',
+      onPick: (b) => {
+        grantEntityBoon(runBuild, b.id);
+        engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+      },
+      onSalvage: () => {},
+    }),
+  openElfBoonDemo: () =>
+    openEntityBoonModal({
+      build: runBuild,
+      patron: 'elf',
+      onPick: (b) => {
+        grantEntityBoon(runBuild, b.id);
+        engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+      },
+      onSalvage: () => {},
+    }),
   showCurtainDemo: () => {
-    ccKicker.textContent = 'CHAPTER I · CHAMBER 5 OF 10';
+    ccKicker.textContent = 'LOOP I · CHAMBER 5 OF 10';
     ccTitle.textContent = 'THE CALIBRATOR';
     ccSub.textContent = 'Mid-Biome Sentinel · Surgical Containment';
     chamberCurtain.classList.add('visible');
@@ -851,18 +1268,20 @@ syncTouchUI();
   hideCurtainDemo: () => {
     chamberCurtain.classList.remove('visible');
   },
+  openNeuroLabDemo: () => startNeuroLabDemo(),
   openBoonDemo: () =>
     openBoonModal({
       build: runBuild,
-      title: 'RELIC CLAIMED · SELECT A BOON',
-      subtitle: 'CHOOSE ONE UPGRADE, THEN STEP THROUGH A GATE',
-      onPick: (b) => {
-        grantBoon(runBuild, b.id);
+      title: 'RELIC CLAIMED · ATTACH A COMPOUND',
+      subtitle: 'CHOOSE ONE COMPOUND, THEN STEP THROUGH A GATE',
+      onPick: (offer) => {
+        attachCompound(runBuild, offer.organ, offer.family);
         renderLoadoutPips();
       },
+      onSalvage: () => {},
     }),
-  openMantisDemo: () => openDialogueModal(buildMantisEncounter(), () => {}),
-  openElfDemo: () => openDialogueModal(buildMachineElfEncounter(false), () => {}),
+  openMantisDemo: () => openDialogueModal(buildMantisEncounter(loopIndex), () => {}),
+  openElfDemo: () => openDialogueModal(buildMachineElfEncounter(false, loopIndex), () => {}),
   openSanctuaryDemo: () =>
     openSanctuaryModal({
       meta,
@@ -873,7 +1292,7 @@ syncTouchUI();
       onClose: () => {},
     }),
   loadArchetype: (idx: number, mode: ChamberMode = 'combat') => {
-    engine.loadChamber(idx, 4242, mode, 3, computeCombatModifiers(runBuild, meta));
+    engine.loadChamber(idx, 4242, mode, 3, computeCombatModifiers(runBuild, meta), loopIndex, 0);
   },
 };
 

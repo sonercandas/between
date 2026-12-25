@@ -212,7 +212,8 @@
   width: min(880px, 100%);
 }
 
-.boon-grid {
+.boon-grid,
+.boon-cards-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
@@ -268,19 +269,24 @@
   flex-shrink: 0;
 }
 
-.boon-card.patron-log .boon-patron-banner {
+.boon-card.patron-psychedelic .boon-patron-banner {
+  background-color: #ff2a9d;
+  color: #fffaf2;
+}
+
+.boon-card.patron-dissociative .boon-patron-banner {
   background-color: #00e5ff;
   color: #0b0b10;
 }
 
-.boon-card.patron-mantis .boon-patron-banner {
-  background-color: #34f5a8;
+.boon-card.patron-stimulant .boon-patron-banner {
+  background-color: #c6ff00;
   color: #0b0b10;
 }
 
-.boon-card.patron-elf .boon-patron-banner {
-  background-color: #ff168a;
-  color: #fffaf2;
+.boon-card.patron-dmt .boon-patron-banner {
+  background-color: #ffd54f;
+  color: #0b0b10;
 }
 
 .boon-patron-name {
@@ -903,7 +909,8 @@
   }
 
   /* Compact Boon Cards */
-  .boon-grid {
+  .boon-grid,
+  .boon-cards-grid {
     gap: 8px;
   }
 

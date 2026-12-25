@@ -854,77 +854,61 @@ export function createHeroRig3D(): HeroRig3D {
   addInkOutline(rArm, 0.5);
   weaponPivot.add(rArm);
 
-  // --- Weapon 1: 'blade' (Existing Curved Prism Blade Energy Sword) ---
+  // --- Weapon 1: 'blade' -> TUNING ROD (Long Resonant Crystal Lance with twin tuning prongs!) ---
   const bladeGroup = new THREE.Group();
-  const hilt = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.2, 12, 8), trimMat);
-  hilt.rotation.x = Math.PI / 2;
-  hilt.position.set(0, -1, 11);
-  bladeGroup.add(hilt);
+  const rodShaft = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 58, 8), suitMat);
+  rodShaft.rotation.x = Math.PI / 2;
+  rodShaft.position.set(0, -1, 30);
+  addInkOutline(rodShaft, 0.45);
+  bladeGroup.add(rodShaft);
 
-  const bladeCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -1, 16),
-    new THREE.Vector3(4.5, -0.5, 29),
-    new THREE.Vector3(2.0, 0, 44),
-    new THREE.Vector3(-4.5, 0.5, 55),
-  ]);
-  const blade = new THREE.Mesh(new THREE.TubeGeometry(bladeCurve, 14, 1.75, 6, false), bladeMat);
-  blade.scale.set(1.35, 0.45, 1);
-  addInkOutline(blade, 0.55, 0xffffff);
-  bladeGroup.add(blade);
+  const rodCore = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 14, 8), trimMat);
+  rodCore.rotation.x = Math.PI / 2;
+  rodCore.position.set(0, -1, 44);
+  bladeGroup.add(rodCore);
+
+  // Twin parallel tuning-fork resonance prongs at the tip!
+  for (const sx of [-3.2, 3.2]) {
+    const prong = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 22), bladeMat);
+    prong.position.set(sx, -1, 62);
+    addInkOutline(prong, 0.45, 0xffffff);
+    bladeGroup.add(prong);
+  }
+  const tipOrb = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), bladeMat);
+  tipOrb.position.set(0, -1, 66);
+  bladeGroup.add(tipOrb);
   weaponPivot.add(bladeGroup);
 
-  // --- Weapon 2: 'daggers' (Twin Blazing Plasma Karambit Daggers: main hand + offhand on leftArm!) ---
-  const buildKarambit = (flipSign: number): THREE.Group => {
-    const kg = new THREE.Group();
+  // --- Weapon 2: 'daggers' -> ASTRAL PENDULUM (Floating Sacred-Geometry Mandala Ring + Crystal Censer!) ---
+  const daggersMainGroup = new THREE.Group();
+  const pendHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 14, 8), suitMat);
+  pendHandle.rotation.x = Math.PI / 2;
+  pendHandle.position.set(0, -1, 12);
+  addInkOutline(pendHandle, 0.35);
+  daggersMainGroup.add(pendHandle);
 
-    // Grip & signature karambit pommel ring
-    const dGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 7.5, 8), suitMat);
-    dGrip.rotation.x = Math.PI / 2;
-    dGrip.position.set(0, 0, 2.2);
-    addInkOutline(dGrip, 0.35);
-    kg.add(dGrip);
+  const pendOuterRing = new THREE.Mesh(new THREE.TorusGeometry(8.5, 1.05, 8, 20), trimMat);
+  pendOuterRing.position.set(0, -1, 29);
+  addInkOutline(pendOuterRing, 0.4);
+  daggersMainGroup.add(pendOuterRing);
 
-    const ringPommel = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.55, 6, 12), trimMat);
-    ringPommel.position.set(0, 0, -2.5);
-    kg.add(ringPommel);
+  const pendInnerRing = new THREE.Mesh(new THREE.TorusGeometry(5.2, 0.7, 6, 16), bladeMat);
+  pendInnerRing.rotation.x = Math.PI / 3;
+  pendInnerRing.position.set(0, -1, 29);
+  daggersMainGroup.add(pendInnerRing);
 
-    const guard = new THREE.Mesh(new THREE.OctahedronGeometry(1.9, 0), trimMat);
-    guard.scale.set(1.4, 0.7, 0.8);
-    guard.position.set(0, 0, 6.2);
-    kg.add(guard);
+  const pendCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(3.4, 0), bladeMat);
+  pendCrystal.position.set(0, -1, 29);
+  addInkOutline(pendCrystal, 0.45, 0xffffff);
+  daggersMainGroup.add(pendCrystal);
 
-    // Sweeping hooked plasma karambit fang
-    const fangCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 6.5),
-      new THREE.Vector3(flipSign * 4.2, 0.4, 13.5),
-      new THREE.Vector3(flipSign * 2.5, 0.2, 21.0),
-      new THREE.Vector3(flipSign * -3.2, 0, 25.5),
-    ]);
-    const fang = new THREE.Mesh(new THREE.TubeGeometry(fangCurve, 12, 1.55, 6, false), bladeMat);
-    fang.scale.set(1.25, 0.42, 1);
-    addInkOutline(fang, 0.48, 0xffffff);
-    kg.add(fang);
-
-    // Inner plasma edge spine
-    const spine = new THREE.Mesh(
-      new THREE.ConeGeometry(1.1, 9.5, 4),
-      trimMat
-    );
-    spine.rotation.x = Math.PI / 2;
-    spine.position.set(flipSign * 1.4, 0, 12);
-    kg.add(spine);
-
-    return kg;
-  };
-
-  const daggersMainGroup = buildKarambit(1);
-  daggersMainGroup.position.set(0, -1, 10.5);
   daggersMainGroup.visible = false;
   weaponPivot.add(daggersMainGroup);
 
-  const daggersOffhandGroup = buildKarambit(-1);
-  daggersOffhandGroup.position.set(0, -12.8, 1.5);
-  daggersOffhandGroup.rotation.x = 0.28;
+  const daggersOffhandGroup = new THREE.Group();
+  const offRing = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.65, 6, 16), bladeMat);
+  offRing.position.set(0, -12.5, 2.5);
+  daggersOffhandGroup.add(offRing);
   daggersOffhandGroup.visible = false;
   leftArm.add(daggersOffhandGroup);
 

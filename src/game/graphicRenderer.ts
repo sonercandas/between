@@ -200,6 +200,19 @@ export interface RenderExitPortal {
   charge: number; // 0 -> 1 while player steps into gate
 }
 
+export interface RenderAttackZone {
+  shape: 'arc' | 'rect' | 'circle';
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  arcHalf?: number;
+  length?: number;
+  halfWidth?: number;
+  progress: number;
+  isFinisher: boolean;
+}
+
 export interface RenderSnapshot {
   time: number;
   stage: StageLayout;
@@ -229,6 +242,11 @@ export interface RenderSnapshot {
   particles: RenderParticle[];
   callouts: RenderCallout[];
   aimWorld: { x: number; y: number };
+  attackZone?: RenderAttackZone | null;
+  pendulumPreview?: { x: number; y: number; radius: number; deadZoneR: number } | null;
+  lettingGoReady?: boolean;
+  boxFanActive?: boolean;
+  fixationEnemyId?: number;
 }
 
 interface BridgeVisual {
@@ -1196,23 +1214,22 @@ export class GraphicRenderer {
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     this.hero.body.rotation.y += yawDiff * Math.min(1, dt * 16);
 
-    // Real 2-joint stride with athletic knee bend & airborne jump tuck!
-    const airborne = p.jumpZ > 2;
-    const dashBoost = airborne ? 1 : 0;
-    const sSin = moving && !airborne ? Math.sin(p.runPhase) : 0;
-    const sCos = moving && !airborne ? Math.cos(p.runPhase) : 0;
-    this.hero.leftHip.rotation.x = airborne ? -0.58 : sSin * 0.72;
-    this.hero.leftKnee.rotation.x = airborne ? 0.95 : moving ? Math.max(0.08, -sCos * 0.95) : 0.14;
-    this.hero.rightHip.rotation.x = airborne ? 0.35 : -sSin * 0.72;
-    this.hero.rightKnee.rotation.x = airborne ? 0.85 : moving ? Math.max(0.08, sCos * 0.95) : 0.14;
+    // Real 2-joint stride with sleek forward dash lean
+    const dashing = p.dashTimer > 0;
+    const dashBoost = dashing ? 1 : 0;
+    const sSin = moving && !dashing ? Math.sin(p.runPhase) : 0;
+    const sCos = moving && !dashing ? Math.cos(p.runPhase) : 0;
+    this.hero.leftHip.rotation.x = dashing ? -0.52 : sSin * 0.72;
+    this.hero.leftKnee.rotation.x = dashing ? 0.65 : moving ? Math.max(0.08, -sCos * 0.95) : 0.14;
+    this.hero.rightHip.rotation.x = dashing ? 0.48 : -sSin * 0.72;
+    this.hero.rightKnee.rotation.x = dashing ? 0.55 : moving ? Math.max(0.08, sCos * 0.95) : 0.14;
 
-    // Fluid hover-bounce + real 3D parabolic jump height!
-    const baseBob = moving && !airborne ? Math.abs(sCos) * 4.2 : airborne ? 0 : Math.sin(snap.time * 3.4) * 1.8;
+    // Fluid hover-bounce + sleek forward lean during Dash
+    const baseBob = moving && !dashing ? Math.abs(sCos) * 4.2 : dashing ? 2.5 : Math.sin(snap.time * 3.4) * 1.8;
     this.hero.body.position.y = baseBob + p.jumpZ;
-    const targetPitch = airborne ? 0.32 : moving ? 0.24 : 0.04;
-    this.hero.body.rotation.x += (targetPitch - this.hero.body.rotation.x) * Math.min(1, dt * 12);
-    // Shrink ground shadow/ring smoothly while airborne so 3D height reads clearly!
-    const shadowScale = Math.max(0.52, 1.0 - (p.jumpZ / 130));
+    const targetPitch = dashing ? 0.44 : moving ? 0.24 : 0.04;
+    this.hero.body.rotation.x += (targetPitch - this.hero.body.rotation.x) * Math.min(1, dt * 14);
+    const shadowScale = dashing ? 1.12 : 1.0;
     this.hero.footGlow.scale.set(shadowScale, shadowScale, 1);
     // Subtle lateral banking into turns
     const bank = Math.max(-0.22, Math.min(0.22, -yawDiff * 0.35));
@@ -1235,35 +1252,49 @@ export class GraphicRenderer {
     this.hero.haloRing.rotation.z = snap.time * 1.3;
     this.hero.haloRing.position.y = 23 + Math.sin(snap.time * 3.8) * 1.8;
 
-    // Fluid full-torso twist & curved Phase-Blade sweeping arc on 3-Hit Combo Slash!
+    // Weapon-specific 3D attack animation + 1:1 scaled Scythe crescent arc!
     if (p.slashTimer > 0) {
       const prog = 1 - p.slashTimer / Math.max(0.01, p.slashDuration);
       const ease = 1 - Math.pow(1 - prog, 2);
       const isFinisher = p.comboStep === 3;
-      const swingSpan = isFinisher ? 3.8 : 3.1;
-      const swing = p.slashDir * (-swingSpan * 0.5 + ease * swingSpan);
-      this.hero.upperBody.rotation.y = swing * (isFinisher ? 0.54 : 0.42);
-      this.hero.weaponPivot.rotation.y = swing * (isFinisher ? 1.02 : 0.85);
-      this.hero.weaponPivot.rotation.z = p.slashDir * (isFinisher ? 0.48 : 0.35);
-      this.hero.slashMat.opacity = Math.max(0, (isFinisher ? 1.0 : 0.94) * (1 - prog * 0.78));
-      this.hero.slashMat.color.set(
-        isFinisher
-          ? 0xffd500
-          : snap.freq === 'hyperspace'
-          ? 0xff2a9d
-          : snap.weaponId === 'scythe'
-          ? 0xc6ff00
-          : 0x00f0ff
-      );
-      this.hero.slashArc.rotation.z = -p.slashAngle;
-      const finisherMult = isFinisher ? 1.42 : snap.weaponId === 'scythe' ? 1.18 : 1.0;
-      const sc = (0.88 + prog * 0.42) * finisherMult;
-      this.hero.slashArc.scale.set(sc, sc, 1);
+      if (snap.weaponId === 'blade') {
+        // TUNING ROD: crisp forward linear lance thrust!
+        const thrust = Math.sin(prog * Math.PI);
+        this.hero.upperBody.rotation.y = (isFinisher ? 0.25 : 0.14) * thrust;
+        this.hero.weaponPivot.rotation.y = 0;
+        this.hero.weaponPivot.rotation.z = 0;
+        this.hero.weaponPivot.position.z = 1.0 + thrust * (isFinisher ? 18 : 12);
+        this.hero.slashMat.opacity = 0;
+      } else if (snap.weaponId === 'daggers') {
+        // ASTRAL PENDULUM: lifts & channels outward toward distant target circle!
+        const pulse = Math.sin(prog * Math.PI);
+        this.hero.upperBody.rotation.y = p.slashDir * 0.22 * pulse;
+        this.hero.weaponPivot.rotation.y = p.slashDir * 0.35 * pulse;
+        this.hero.weaponPivot.rotation.z = -0.35 * pulse;
+        this.hero.weaponPivot.position.z = 1.0 + pulse * 6;
+        this.hero.slashMat.opacity = 0;
+      } else {
+        // VOID SCYTHE: huge sweeping crescent arc scaled 1:1 to p.slashRadius!
+        const swingSpan = isFinisher ? 4.0 : 3.4;
+        const swing = p.slashDir * (-swingSpan * 0.5 + ease * swingSpan);
+        this.hero.upperBody.rotation.y = swing * (isFinisher ? 0.54 : 0.42);
+        this.hero.weaponPivot.rotation.y = swing * (isFinisher ? 1.05 : 0.88);
+        this.hero.weaponPivot.rotation.z = p.slashDir * (isFinisher ? 0.48 : 0.35);
+        this.hero.weaponPivot.position.z = 1.0;
+        this.hero.slashMat.opacity = Math.max(0, (isFinisher ? 0.95 : 0.86) * (1 - prog * 0.72));
+        this.hero.slashMat.color.set(
+          isFinisher ? 0xffd500 : snap.freq === 'hyperspace' ? 0xff2a9d : 0x00f0ff
+        );
+        this.hero.slashArc.rotation.z = -p.slashAngle;
+        const sc = Math.max(0.7, p.slashRadius / 82) * (0.9 + prog * 0.12);
+        this.hero.slashArc.scale.set(sc, sc, 1);
+      }
     } else {
       const idleTwist = moving ? -sSin * 0.16 : Math.sin(snap.time * 2.5) * 0.05;
       this.hero.upperBody.rotation.y += (idleTwist - this.hero.upperBody.rotation.y) * Math.min(1, dt * 14);
       this.hero.weaponPivot.rotation.y = -0.45 + Math.sin(snap.time * 3.2) * 0.1;
       this.hero.weaponPivot.rotation.z = 0.14;
+      this.hero.weaponPivot.position.z = 1.0;
       this.hero.slashMat.opacity = 0;
     }
 
@@ -2049,6 +2080,148 @@ export class GraphicRenderer {
       ctx.lineWidth = 3.5;
       ctx.stroke();
       ctx.restore();
+    }
+
+    // 1A. 1:1 Isometric Floor Hitbox & Relic Visual Overlays (Scythe Arc · Tuning Rod Rect · Pendulum Circle)
+    const drawWorldCircle = (
+      cx: number,
+      cy: number,
+      rad: number,
+      stroke: string,
+      lineW: number,
+      fill?: string,
+      fillAlpha = 0,
+      dashed = false,
+      alpha = 1
+    ) => {
+      const segs = 36;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (dashed) ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const pt = this.worldToScreen(cx + Math.cos(a) * rad, 8, cy + Math.sin(a) * rad);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.closePath();
+      if (fill && fillAlpha > 0) {
+        ctx.save();
+        ctx.globalAlpha = alpha * fillAlpha;
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineW;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Box Fan White Noise: subtle 230px wind-deflection field around player
+    if (snap.boxFanActive) {
+      drawWorldCircle(snap.player.x, snap.player.y, 230, '#7ce8ff', 1.6, '#7ce8ff', 0.04, true, 0.45);
+    }
+
+    // Letting Go: orbiting cyan Phase Shield halo when armed
+    if (snap.lettingGoReady) {
+      drawWorldCircle(snap.player.x, snap.player.y, 34 + Math.sin(snap.time * 6) * 2.5, '#00e5ff', 3.0, '#00e5ff', 0.14, false, 0.9);
+    }
+
+    // Hyper-Fixation: glowing magenta lock-on reticle on tethered target
+    if (snap.fixationEnemyId && snap.fixationEnemyId > 0) {
+      const locked = snap.enemies.find((e) => e.id === snap.fixationEnemyId);
+      if (locked) {
+        drawWorldCircle(locked.x, locked.y, locked.r + 14 + Math.sin(snap.time * 10) * 3, '#ff2a9d', 2.8, '#ff2a9d', 0.08, true, 0.9);
+      }
+    }
+
+    // Astral Pendulum: live aiming distant circle reticle + faint point-blank dead-zone ring
+    if (snap.pendulumPreview) {
+      const pv = snap.pendulumPreview;
+      if (pv.deadZoneR > 16) {
+        drawWorldCircle(snap.player.x, snap.player.y, pv.deadZoneR, '#ff5a36', 1.4, undefined, 0, true, 0.28);
+      }
+      drawWorldCircle(pv.x, pv.y, pv.radius, '#c6ff00', 2.0, '#c6ff00', 0.07, true, 0.65);
+      // Center bullseye dot
+      drawWorldCircle(pv.x, pv.y, pv.radius * 0.42, '#ffd54f', 1.4, undefined, 0, false, 0.45);
+    }
+
+    // Active Attack Hitbox Flash (1:1 exact live hitbox for all 3 weapon geometries!)
+    if (snap.attackZone) {
+      const az = snap.attackZone;
+      const fade = Math.max(0, 1 - az.progress * 0.85);
+      const col = az.isFinisher ? '#ffd54f' : snap.freq === 'hyperspace' ? '#ff2a9d' : '#00f0ff';
+
+      if (az.shape === 'arc') {
+        const half = az.arcHalf ?? 2.15;
+        const segs = 28;
+        ctx.save();
+        ctx.beginPath();
+        const origin = this.worldToScreen(az.x, 10, az.y);
+        ctx.moveTo(origin.x, origin.y);
+        for (let i = 0; i <= segs; i++) {
+          const a = az.angle - half + (i / segs) * (half * 2);
+          const pt = this.worldToScreen(az.x + Math.cos(a) * az.radius, 10, az.y + Math.sin(a) * az.radius);
+          ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = col;
+        ctx.globalAlpha = fade * 0.16;
+        ctx.fill();
+        ctx.globalAlpha = fade * 0.88;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = az.isFinisher ? 4 : 2.8;
+        ctx.stroke();
+        ctx.restore();
+      } else if (az.shape === 'rect') {
+        const len = az.length ?? 220;
+        const hw = az.halfWidth ?? 26;
+        const fx = Math.cos(az.angle);
+        const fy = Math.sin(az.angle);
+        const rx = -fy;
+        const ry = fx;
+        const start = 14;
+        const corners = [
+          [az.x + fx * start - rx * hw, az.y + fy * start - ry * hw],
+          [az.x + fx * len - rx * hw, az.y + fy * len - ry * hw],
+          [az.x + fx * len + rx * hw, az.y + fy * len + ry * hw],
+          [az.x + fx * start + rx * hw, az.y + fy * start + ry * hw],
+        ].map(([wx, wy]) => this.worldToScreen(wx, 12, wy));
+
+        ctx.save();
+        ctx.beginPath();
+        corners.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.closePath();
+        ctx.fillStyle = col;
+        ctx.globalAlpha = fade * 0.28;
+        ctx.fill();
+        ctx.globalAlpha = fade * 0.95;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = az.isFinisher ? 4.2 : 3.0;
+        ctx.stroke();
+
+        // Highlight the Tip Sweet-Spot (outer 35% guaranteed crit zone!) in glowing gold
+        const tipStart = len * 0.65;
+        const tipCorners = [
+          [az.x + fx * tipStart - rx * hw, az.y + fy * tipStart - ry * hw],
+          [az.x + fx * len - rx * hw, az.y + fy * len - ry * hw],
+          [az.x + fx * len + rx * hw, az.y + fy * len + ry * hw],
+          [az.x + fx * tipStart + rx * hw, az.y + fy * tipStart + ry * hw],
+        ].map(([wx, wy]) => this.worldToScreen(wx, 13, wy));
+        ctx.beginPath();
+        tipCorners.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.closePath();
+        ctx.fillStyle = '#ffd54f';
+        ctx.globalAlpha = fade * 0.34;
+        ctx.fill();
+        ctx.restore();
+      } else if (az.shape === 'circle') {
+        const snapR = az.radius * (1.06 - az.progress * 0.12);
+        drawWorldCircle(az.x, az.y, snapR, col, az.isFinisher ? 4.8 : 3.4, col, 0.24, false, fade);
+        drawWorldCircle(az.x, az.y, az.radius * 0.42, '#ffd54f', 2.4, '#ffd54f', 0.22, false, fade);
+      }
     }
 
     // 1B. Floating Graphic-Novel Plaques for In-Arena Boon Relic & Exit Gate Portals!

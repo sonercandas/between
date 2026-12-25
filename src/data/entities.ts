@@ -1,14 +1,17 @@
 export type PortraitId = 0 | 1 | 2 | 3; // 0=Mantis, 1=MachineElf, 2=FieldLog, 3=DefaultMode
 
 export type BoonId =
-  | 'kinetic_sweep'
+  | 'psych_bloom'
+  | 'crystal_nova'
+  | 'psych_resonance'
+  | 'disso_float'
   | 'crystal_siphon'
   | 'calm_reset'
-  | 'precision_cut'
+  | 'stim_rush'
+  | 'stim_barrage'
+  | 'stim_surge'
+  | 'dmt_fold'
   | 'prism_split'
-  | 'ego_surge'
-  | 'blink_step'
-  | 'crystal_nova'
   | 'breakthrough_shards';
 
 export interface DialogueChoice {
@@ -87,109 +90,90 @@ export const CHAPTER_1_PATH: ChamberNode[] = [
   { id: 9, type: 'boss',     title: 'THE DEFAULT MODE',   subtitle: 'Chapter I Boss · Holding Onto Waking', waves: 1 }
 ];
 
-export function buildMantisEncounter(): EntityEncounter {
+export function buildMantisEncounter(loopIndex = 1): EntityEncounter {
+  const isLoop = loopIndex > 1;
   return {
     id: 'mantis_01',
     speaker: 'MANTIS OBSERVER // #409',
-    subtitle: 'BEHIND THE GLASS · STRANGELY FAMILIAR',
+    subtitle: isLoop
+      ? `LOOP ${loopIndex} · BACK ON THE OBSERVATION TABLE`
+      : 'BEHIND THE GLASS · STRANGELY FAMILIAR',
     portrait: 0,
     accent: '#2ef2ff',
-    lines: [
-      'A tall, pale-green figure leans close to a narrow strip of glass. You get a sudden, weird jolt of déjà vu—like you’ve been on this exact table before.',
-      '"You didn’t forget to breathe. You’re fine. Welcome back—you usually don’t make it this far before panicking."',
-      '"Hold still a second. Look at the crystals in the next room and tell me what you see."'
-    ],
+    lines: isLoop
+      ? [
+          `The tall, pale-green figure taps the glass twice as you step back into the hall. "Loop ${loopIndex}. Your Default Mode got louder, didn’t it?"`,
+          '"Hold still—I can sharpen your optics, cut a clean resonance slit into your finisher, or steady your nervous system. Pick what you need."',
+        ]
+      : [
+          'A tall, pale-green figure leans close to a narrow strip of glass. You get a sudden, weird jolt of déjà vu—like you’ve been on this exact table before.',
+          '"You didn’t forget to breathe. You’re fine. Welcome back—you usually don’t make it this far before panicking."',
+          '"Hold still a second. Let me make one surgical adjustment before your Default Mode tries to pull you home."',
+        ],
     choices: [
       {
-        label: '"Wait—I’ve never been here. You’re just my own brain."',
-        tag: 'SKEPTIC · LUCID',
-        alignmentDelta: -1,
-        grantBoonId: 'kinetic_sweep',
+        label: 'Lean closer to the glass and inspect its surgical gifts.',
+        tag: 'OPEN MANTIS BLESSINGS (3 UNIQUE)',
+        alignmentDelta: 1,
         grantTraces: 20,
-        healHp: 25,
-        followup: 'Its head tilts with gentle amusement. "You say that every time. Keep your swing steady—your Default Mode is waiting ahead to drag you home." (+Steady Sweep, +20 Traces, +25 HP)'
+        followup: '',
       },
-      {
-        label: 'Relax your shoulders and let it tap the glass.',
-        tag: 'OPEN · CONTACT',
-        alignmentDelta: 2,
-        grantBoonId: 'prism_split',
-        grantTraces: 30,
-        resonanceBoost: 25,
-        followup: 'A cool golden flash ripples behind your eyes. "Good. Shoot any crystal now—watch the light split into beams." (+Prism Split, +30 Traces)'
-      }
-    ]
+    ],
   };
 }
 
-export function buildMachineElfEncounter(ignoreRoll: boolean): EntityEncounter {
+export function buildMachineElfEncounter(ignoreRoll: boolean, loopIndex = 1): EntityEncounter {
   if (ignoreRoll) {
     return {
       id: 'elf_ignore',
       speaker: 'MACHINE ELVES // [IGNORING YOU]',
-      subtitle: 'FOLDING RAFTERS · TOO BUSY PLAYING',
+      subtitle:
+        loopIndex > 1
+          ? `LOOP ${loopIndex} · FOLDING RAFTERS`
+          : 'FOLDING RAFTERS · TOO BUSY PLAYING',
       portrait: 1,
       accent: '#ff33b8',
       ignored: true,
       lines: [
         'Three flickering, jeweled little figures are tossing self-folding golden toys back and forth up on the ceiling. They spot you walk in, pause for half a second—and go right back to ignoring you.',
-        '"...oh look, the tourist is back—no, don’t show it the singing cube yet, it’s still carrying a sword around like it’s a video game—"',
-        'They giggle silently and fold themselves straight through a wall that wasn’t there a second ago. One bright shard falls off their ledge by your boots.'
+        '"...oh look, the tourist is back—no, don’t show it the singing cube yet, it’s still carrying a weapon around like it’s a video game—"',
+        'They giggle silently and fold straight through a wall that wasn’t there a second ago, leaving three glowing toys humming by your boots.',
       ],
       choices: [
         {
-          label: 'Pick up the impossibly folded shard they dropped.',
-          tag: 'OPEN · CONTACT',
-          alignmentDelta: 2,
-          grantBoonId: 'blink_step',
-          grantTraces: 30,
-          resonanceBoost: 30,
-          followup: 'It hums in your palm and snaps into your dash. For a split second, you can see the back of your own head. (+Fold Step, +30 Traces)'
+          label: 'Inspect the three impossible toys they left on the floor.',
+          tag: 'OPEN MACHINE ELF BLESSINGS (3 UNIQUE)',
+          alignmentDelta: 1,
+          grantTraces: 25,
+          followup: '',
         },
-        {
-          label: 'Leave their weird toy alone and steady your breathing.',
-          tag: 'SKEPTIC · LUCID',
-          alignmentDelta: -1,
-          grantBoonId: 'calm_reset',
-          grantTraces: 20,
-          healHp: 35,
-          followup: 'The room stops spinning. Up in the rafters, they’re gone—except for a tiny smiling eye blinking from the tile. (+Calm Reset, +20 Traces, +35 HP)'
-        }
-      ]
+      ],
     };
   }
 
   return {
     id: 'elf_jester',
     speaker: 'MACHINE ELF // THE JESTER',
-    subtitle: 'FOLDING RAFTERS · "LOOK AT THIS!"',
+    subtitle:
+      loopIndex > 1
+        ? `LOOP ${loopIndex} · "OH! YOU CAME BACK!"`
+        : 'FOLDING RAFTERS · "LOOK AT THIS!"',
     portrait: 1,
     accent: '#ffd447',
     lines: [
       'A spinning, jewel-faceted mask pops up two inches from your face—grinning with way too much excitement.',
       '"LOOK! Look what I made! No, don’t blink—look at it again, it’s already something else! Why are you holding a blade in the waiting room?!"',
-      '"Here, catch! Want crystals that explode into rings, or shards that sing when you break through?"'
+      '"Here, catch! Pick ONE of my toys—bouncing origami shots, a singing dash-cube, or a full breakthrough carnival!"',
     ],
     choices: [
       {
-        label: 'Catch the exploding Crystal Nova toy.',
-        tag: 'OPEN · VISUAL CORTEX',
+        label: 'Hold out your hand and pick one of its glowing toys.',
+        tag: 'OPEN MACHINE ELF BLESSINGS (3 UNIQUE)',
         alignmentDelta: 2,
-        grantBoonId: 'crystal_nova',
-        grantTraces: 35,
-        resonanceBoost: 25,
-        followup: '"YES! Shoot a crystal and watch the whole floor light up! Pay attention, don’t miss it!" It flips inside-out through its own grin and pops away. (+Crystal Nova, +35 Traces)'
+        grantTraces: 25,
+        followup: '',
       },
-      {
-        label: 'Catch the humming Breakthrough Nova core.',
-        tag: 'OPEN · LIMBIC CORE',
-        alignmentDelta: 1,
-        grantBoonId: 'breakthrough_shards',
-        grantTraces: 30,
-        resonanceBoost: 35,
-        followup: '"OOH, good one! Push past 75%, let the carrier wave snap, and watch the shapes fly!" Its laugh echoes from every corner at once. (+Breakthrough Nova, +30 Traces)'
-      }
-    ]
+    ],
   };
 }
 
@@ -202,17 +186,17 @@ export function buildIntroLog(): EntityEncounter {
     accent: '#a8ff3e',
     lines: [
       'You remember taking a deep breath, counting to ten, and hearing a faint high-pitched ring—the carrier wave.',
-      'Then your room peeled back like wallpaper and dropped you here. Strangely, it feels more real than where you just came from.',
-      'Fight fast to ride the wave into BREAKTHROUGH (75%+). At 100%, let go with EGO DEATH to blast the room, wipe bullets, and reset to 0%.'
+      'Then your room peeled back like wallpaper and dropped you here. Slot Compounds into Slash, Cast & Dash, or leave slots empty to fuel a stronger DMT Seal after beating The Default Mode.',
+      'Beat the Guardian to seal an organ with DMT, then choose: step deeper into the next Endless Loop, or Extract & bank a +50% Trace bonus.',
     ],
     choices: [
       {
         label: 'Step into the Waiting Room.',
-        tag: 'START CHAPTER I',
+        tag: 'START LOOP I',
         alignmentDelta: 0,
-        followup: ''
-      }
-    ]
+        followup: '',
+      },
+    ],
   };
 }
 
@@ -225,35 +209,15 @@ export function buildSanctumEncounter(): EntityEncounter {
     accent: '#a8ff3e',
     lines: [
       'The carrier wave drops into pure, crystal stillness. Just a quiet white room and a warm gold glow humming under the tiles.',
-      'Right behind the next door is The Default Mode—the part of your own mind trying to yank you back awake. Pick how you want to face it:'
+      'Right behind the next door is The Default Mode—the part of your own mind trying to yank you back awake.',
     ],
     choices: [
       {
-        label: 'Take a slow breath and let the stillness heal you.',
-        tag: 'RECOVERY · +50 HP',
-        alignmentDelta: -1,
-        grantTraces: 25,
-        healHp: 50,
-        followup: 'Your heartbeat steadies. Everything in the room looks razor-sharp—more real than real. (+50 HP, +25 Traces)'
+        label: 'Step up to the Clinical Fountain and prepare.',
+        tag: 'OPEN PREPARATION CHOICES',
+        alignmentDelta: 0,
+        followup: '',
       },
-      {
-        label: 'Wire your Visual Cortex with Crystal Siphon.',
-        tag: 'VISUAL · GRAVITY VORTEX',
-        alignmentDelta: 1,
-        grantBoonId: 'crystal_siphon',
-        grantTraces: 30,
-        resonanceBoost: 25,
-        followup: 'Now shooting a crystal creates a wide gravity vortex that vacuums enemies right into the center. (+Crystal Siphon, +30 Traces)'
-      },
-      {
-        label: 'Boost your Limbic Core with Shockwave Amp.',
-        tag: 'LIMBIC · EGO DEATH',
-        alignmentDelta: 2,
-        grantBoonId: 'ego_surge',
-        grantTraces: 30,
-        resonanceBoost: 35,
-        followup: 'Your Ego Death blast feels deeper and wider—ready to crack The Default Mode open. (+Shockwave Amp, +30 Traces)'
-      }
-    ]
+    ],
   };
 }

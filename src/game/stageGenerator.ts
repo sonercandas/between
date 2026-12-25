@@ -990,23 +990,94 @@ function buildBossSanctuary(seed: number, rng: () => number): StageLayout {
   };
 }
 
+function expandStageLayout(layout: StageLayout, scale = 1.32): StageLayout {
+  const worldW = Math.round(layout.worldW * scale);
+  const worldH = Math.round(layout.worldH * scale);
+
+  const platforms: PlatformRect[] = layout.platforms.map((p) => {
+    let x = Math.round(p.x * scale);
+    let y = Math.round(p.y * scale);
+    let w = Math.round(p.w * scale);
+    let h = Math.round(p.h * scale);
+
+    // Extra widening on walkways/bridges so crossing between slabs feels generous, never cramped
+    if (p.kind !== 'solid') {
+      const extra = 38;
+      if (w >= h) {
+        y -= Math.round(extra * 0.5);
+        h += extra;
+      } else {
+        x -= Math.round(extra * 0.5);
+        w += extra;
+      }
+    }
+    return { ...p, x, y, w, h };
+  });
+
+  const mirrors: PrismMirror[] = layout.mirrors.map((m) => ({
+    ...m,
+    x: Math.round(m.x * scale),
+    y: Math.round(m.y * scale),
+  }));
+
+  // Keep pillars crisp 58x58 so expanding the arena gives noticeably more open fighting room!
+  const pillars: CoverPillar[] = layout.pillars.map((pil) => ({
+    ...pil,
+    x: Math.round((pil.x + pil.w * 0.5) * scale - pil.w * 0.5),
+    y: Math.round((pil.y + pil.h * 0.5) * scale - pil.h * 0.5),
+  }));
+
+  const zones: ResonanceZone[] = layout.zones.map((z) => ({
+    ...z,
+    x: Math.round(z.x * scale),
+    y: Math.round(z.y * scale),
+    r: Math.round(z.r * 1.15),
+  }));
+
+  return {
+    ...layout,
+    worldW,
+    worldH,
+    platforms,
+    mirrors,
+    pillars,
+    zones,
+    playerSpawn: {
+      x: Math.round(layout.playerSpawn.x * scale),
+      y: Math.round(layout.playerSpawn.y * scale),
+    },
+    enemySpawns: layout.enemySpawns.map((s) => ({
+      ...s,
+      x: Math.round(s.x * scale),
+      y: Math.round(s.y * scale),
+    })),
+  };
+}
+
 export function generateStage(chamberIndex: number, runSeed: number, isBoss: boolean): StageLayout {
   const stageSeed = (runSeed ^ Math.imul(chamberIndex + 1, 0x85ebca6b) ^ (isBoss ? 0xc2b2ae35 : 0)) >>> 0;
   const rng = mulberry32(stageSeed);
   const archetype = pickArchetype(chamberIndex, runSeed, isBoss);
 
+  let layout: StageLayout;
   switch (archetype) {
     case 'twin_islands':
-      return buildTwinIslands(stageSeed, rng);
+      layout = buildTwinIslands(stageSeed, rng);
+      break;
     case 'ring_coliseum':
-      return buildRingColiseum(stageSeed, rng);
+      layout = buildRingColiseum(stageSeed, rng);
+      break;
     case 'forked_terraces':
-      return buildForkedTerraces(stageSeed, rng);
+      layout = buildForkedTerraces(stageSeed, rng);
+      break;
     case 'mirror_crucible':
-      return buildMirrorCrucible(stageSeed, rng);
+      layout = buildMirrorCrucible(stageSeed, rng);
+      break;
     case 'boss_sanctuary':
-      return buildBossSanctuary(stageSeed, rng);
+      layout = buildBossSanctuary(stageSeed, rng);
+      break;
   }
+  return expandStageLayout(layout, 1.32);
 }
 
 export function isPlatformActive(_kind: PlatformKind, _freq: Frequency): boolean {
@@ -1057,8 +1128,8 @@ export function findNearestSolidPoint(
   y: number,
 ): { x: number; y: number } {
   const inset = 28;
-  let bestX = clamp(x, 140, WORLD_W - 140);
-  let bestY = clamp(y, 140, WORLD_H - 140);
+  let bestX = clamp(x, 140, layout.worldW - 140);
+  let bestY = clamp(y, 140, layout.worldH - 140);
   let bestDistSq = Number.POSITIVE_INFINITY;
 
   for (const platform of layout.platforms) {

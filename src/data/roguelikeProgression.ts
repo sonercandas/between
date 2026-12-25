@@ -1,97 +1,674 @@
-export type PatronId = 'log' | 'mantis' | 'elf';
+export type CompoundFamily = 'psychedelic' | 'dissociative' | 'stimulant';
+export type PatronId = CompoundFamily | 'dmt';
 
-export type BrainRegionId = 'motor' | 'visual' | 'limbic';
+export type OrganId = 'slash' | 'cast' | 'dash';
+export const ORGAN_IDS: OrganId[] = ['slash', 'cast', 'dash'];
+export const MAX_ORGAN_SLOTS = 3;
+export const MAX_SET_SETTING_SLOTS = 5;
 
-export type BoonSlot = 'slash' | 'cast' | 'dash' | 'ego' | 'passive';
-
-export interface BrainRegionDef {
-  id: BrainRegionId;
+export interface ActionOrganDef {
+  id: OrganId;
   name: string;
   shortName: string;
-  focus: string;
+  actionLabel: string;
   accent: string;
+  dmtTitle: string;
+  dmtSummary: string;
 }
 
-export const BRAIN_REGIONS: Record<BrainRegionId, BrainRegionDef> = {
-  motor: {
-    id: 'motor',
-    name: 'MOTOR CORTEX',
-    shortName: 'MOTOR',
-    focus: 'SLASH & JUMP',
+export const ACTION_ORGANS: Record<OrganId, ActionOrganDef> = {
+  slash: {
+    id: 'slash',
+    name: 'BLADE CORTEX',
+    shortName: 'SLASH',
+    actionLabel: 'MELEE COMBO & FINISHER',
     accent: '#00e5ff',
+    dmtTitle: 'FOLDED GEOMETRY BLADE',
+    dmtSummary: 'Warps melee reach & unleashes a radial geometric shard fan on every finisher.',
   },
-  visual: {
-    id: 'visual',
-    name: 'VISUAL CORTEX',
-    shortName: 'VISUAL',
-    focus: 'CAST & CRYSTALS',
+  cast: {
+    id: 'cast',
+    name: 'PRISM CORTEX',
+    shortName: 'CAST',
+    actionLabel: 'CRYSTAL SIDEARM & CRYSTALS',
     accent: '#ffd447',
+    dmtTitle: 'HYPER-PRISM RAILGUN',
+    dmtSummary: 'Unlocks full multi-ray Prism Splits, piercing rails, and amplified crystal beams.',
   },
-  limbic: {
-    id: 'limbic',
-    name: 'LIMBIC CORE',
-    shortName: 'LIMBIC',
-    focus: 'SURGE & EGO',
-    accent: '#ff168a',
+  dash: {
+    id: 'dash',
+    name: 'KINETIC CORTEX',
+    shortName: 'DASH',
+    actionLabel: 'EVASION & MOVEMENT',
+    accent: '#ff2a9d',
+    dmtTitle: 'HYPERSPACE BLINK',
+    dmtSummary: 'Phase-blinks across gaps with long i-frames and triggers a Chromatic Nova on arrival.',
   },
 };
 
-export interface SynapseLinkDef {
-  id: 'hand_eye' | 'vision' | 'adrenal' | 'coherence';
+export const PATRON_META: Record<
+  PatronId,
+  { label: string; shortLabel: string; symbol: string; accent: string; secondary: string }
+> = {
+  psychedelic: {
+    label: 'PSYCHEDELIC',
+    shortLabel: 'PSYCH',
+    symbol: '◈',
+    accent: '#ff2a9d',
+    secondary: '#ffd447',
+  },
+  dissociative: {
+    label: 'DISSOCIATIVE',
+    shortLabel: 'DISSO',
+    symbol: '◇',
+    accent: '#00e5ff',
+    secondary: '#e8fff6',
+  },
+  stimulant: {
+    label: 'STIMULANT',
+    shortLabel: 'STIM',
+    symbol: '⚡',
+    accent: '#c6ff00',
+    secondary: '#ffffff',
+  },
+  dmt: {
+    label: 'DMT',
+    shortLabel: 'DMT',
+    symbol: '✦',
+    accent: '#ffd54f',
+    secondary: '#ff2a9d',
+  },
+};
+
+export interface CompoundOrganEffectDef {
+  family: CompoundFamily;
+  organ: OrganId;
   name: string;
-  regions: BrainRegionId[];
+  summary: string;
+  stackDetails: [string, string, string];
+}
+
+export const COMPOUND_EFFECTS: Record<OrganId, Record<CompoundFamily, CompoundOrganEffectDef>> = {
+  slash: {
+    psychedelic: {
+      family: 'psychedelic',
+      organ: 'slash',
+      name: 'BLOOM · WIDE WAVE',
+      summary: 'Psychedelic (Bloom): widens slash arc and fires a piercing psychic wave on hit 3.',
+      stackDetails: [
+        '+24px reach & finisher shoots a piercing wave',
+        '+44px reach, +16% Slash dmg & wider wave',
+        'OVERDOSE: +68px reach, +38% Slash dmg & twin waves',
+      ],
+    },
+    dissociative: {
+      family: 'dissociative',
+      organ: 'slash',
+      name: 'DETACH · ARMOR CRIT',
+      summary: 'Dissociative (Detach): sharpens crit strikes and shreds enemy Aegis armor.',
+      stackDetails: [
+        '+32% crit dmg, +8% crit chance & +25% armor shred',
+        '+62% crit dmg, +16% crit chance & +50% armor shred',
+        'OVERDOSE: +105% crit dmg, +28% crit & +90% shred',
+      ],
+    },
+    stimulant: {
+      family: 'stimulant',
+      organ: 'slash',
+      name: 'RUSH · RAPID EDGE',
+      summary: 'Stimulant (Rush): boosts slash damage, Surge buildup, and combat speed.',
+      stackDetails: [
+        '+16% Slash dmg & +3 Surge per hit',
+        '+32% Slash dmg, +5 Surge & +10% move speed',
+        'OVERDOSE: +56% Slash dmg, +9 Surge & +20% speed',
+      ],
+    },
+  },
+  cast: {
+    psychedelic: {
+      family: 'psychedelic',
+      organ: 'cast',
+      name: 'BLOOM · CRYSTAL NOVA',
+      summary: 'Psychedelic (Bloom): crystals erupt in shock-rings & shots split fractal scatter orbs.',
+      stackDetails: [
+        'Crystals pulse a 190px shock-ring + fractal orbs',
+        '250px shock-ring, +25% Crystal dmg & +1 pierce',
+        'OVERDOSE: 330px shock-ring, +60% Crystal dmg & +2 pierce',
+      ],
+    },
+    dissociative: {
+      family: 'dissociative',
+      organ: 'cast',
+      name: 'DETACH · GRAVITY PIERCE',
+      summary: 'Dissociative (Detach): crystals pull foes into a gravity well & bullets pierce.',
+      stackDetails: [
+        '280px crystal pull well & +1 Cast pierce',
+        '340px crystal pull well, +2 pierce & +22% dmg',
+        'OVERDOSE: 420px pull well, +3 pierce & +50% dmg',
+      ],
+    },
+    stimulant: {
+      family: 'stimulant',
+      organ: 'cast',
+      name: 'RUSH · RAPID CHAMBER',
+      summary: 'Stimulant (Rush): turns your crystal gun into a rapid multi-round burst.',
+      stackDetails: [
+        '2-round rapid gun burst & +12% Cast dmg',
+        '3-round rapid gun burst & +24% Cast dmg',
+        'OVERDOSE: 4-round rapid gun burst & +46% Cast dmg',
+      ],
+    },
+  },
+  dash: {
+    psychedelic: {
+      family: 'psychedelic',
+      organ: 'dash',
+      name: 'BLOOM · WAKE TRAIL',
+      summary: 'Psychedelic (Bloom): leaves burning iridescent wake embers behind your Dash.',
+      stackDetails: [
+        '24 wake trail dmg behind every Dash',
+        '42 wake trail dmg & wider trail burn',
+        'OVERDOSE: 64 wake trail dmg & huge trail burn',
+      ],
+    },
+    dissociative: {
+      family: 'dissociative',
+      organ: 'dash',
+      name: 'DETACH · PHASE DRIFT',
+      summary: 'Dissociative (Detach): extends i-frames and triggers slow-mo on bullet grazes.',
+      stackDetails: [
+        '+0.06s i-frames & bullet-graze slow-motion',
+        '+0.12s i-frames, slow-mo & +15% crit bonus',
+        'OVERDOSE: +0.18s i-frames, slow-mo & +30% crit',
+      ],
+    },
+    stimulant: {
+      family: 'stimulant',
+      organ: 'dash',
+      name: 'RUSH · KINETIC SNAP',
+      summary: 'Stimulant (Rush): sharply cuts Dash cooldown and increases sprint speed.',
+      stackDetails: [
+        '-14% Dash cooldown & +12% move speed',
+        '-24% Dash cooldown & +22% move speed',
+        'OVERDOSE: -34% Dash cooldown & +32% move speed',
+      ],
+    },
+  },
+};
+
+export type ReactionKey = 'psy_dis' | 'psy_stim' | 'dis_stim' | 'tri_mix' | 'overdose';
+
+export interface ChemicalReactionDef {
+  id: string;
+  organ: OrganId;
+  key: ReactionKey;
+  families: CompoundFamily[];
+  name: string;
   desc: string;
   accent: string;
 }
 
-export const SYNAPSE_LINKS: SynapseLinkDef[] = [
+export const CHEMICAL_REACTIONS: ChemicalReactionDef[] = [
+  // SLASH universal reactions
   {
-    id: 'hand_eye',
-    name: 'HAND-EYE LINK',
-    regions: ['motor', 'visual'],
-    desc: '+15% Slash & Cast damage',
-    accent: '#00e5ff',
+    id: 'slash_psy_dis',
+    organ: 'slash',
+    key: 'psy_dis',
+    families: ['psychedelic', 'dissociative'],
+    name: 'LUCID DREAM',
+    desc: 'Slow + Refract: finishers crack a slowing shock-ring & +45% armor shred.',
+    accent: '#6cf2ff',
   },
   {
-    id: 'vision',
-    name: 'VISION LINK',
-    regions: ['visual', 'limbic'],
-    desc: '+20% Crystal power & +15% Surge gain',
-    accent: '#ffd447',
+    id: 'slash_psy_stim',
+    organ: 'slash',
+    key: 'psy_stim',
+    families: ['psychedelic', 'stimulant'],
+    name: 'SYNESTHESIA',
+    desc: 'Chain Sparks: +22% Slash dmg & finishers fire bonus diagonal wave shards.',
+    accent: '#ff8a3d',
   },
   {
-    id: 'adrenal',
-    name: 'ADRENAL LINK',
-    regions: ['motor', 'limbic'],
-    desc: '-15% Dash cooldown & +12% Move speed',
-    accent: '#ff168a',
+    id: 'slash_dis_stim',
+    organ: 'slash',
+    key: 'dis_stim',
+    families: ['dissociative', 'stimulant'],
+    name: 'TUNNEL VISION',
+    desc: 'Precision Snap: +30% crit multiplier & +24px lunge arc.',
+    accent: '#5effb8',
   },
   {
-    id: 'coherence',
-    name: 'FULL COHERENCE',
-    regions: ['motor', 'visual', 'limbic'],
-    desc: '+20% all damage & +15 Max HP',
-    accent: '#c6ff00',
+    id: 'slash_tri_mix',
+    organ: 'slash',
+    key: 'tri_mix',
+    families: ['psychedelic', 'dissociative', 'stimulant'],
+    name: 'POLY-SYNTHESIS',
+    desc: 'Tri-Mix Resonance: +28% Slash, +20px arc, +20% armor shred & 2 homing bolts on Hit-3.',
+    accent: '#ffd54f',
+  },
+  {
+    id: 'slash_overdose',
+    organ: 'slash',
+    key: 'overdose',
+    families: [],
+    name: 'PURE OVERDOSE',
+    desc: '3× pure Compound stack: +25% bonus Slash power & amplified effect.',
+    accent: '#ff2a9d',
+  },
+  // CAST universal reactions
+  {
+    id: 'cast_psy_dis',
+    organ: 'cast',
+    key: 'psy_dis',
+    families: ['psychedelic', 'dissociative'],
+    name: 'LUCID DREAM',
+    desc: 'Slow + Refract: unlocks Prism Split laser refraction on crystals!',
+    accent: '#6cf2ff',
+  },
+  {
+    id: 'cast_psy_stim',
+    organ: 'cast',
+    key: 'psy_stim',
+    families: ['psychedelic', 'stimulant'],
+    name: 'SYNESTHESIA',
+    desc: 'Chain Sparks: +1 Cast pierce & impacts splash 2 ricochet sparks.',
+    accent: '#ff8a3d',
+  },
+  {
+    id: 'cast_dis_stim',
+    organ: 'cast',
+    key: 'dis_stim',
+    families: ['dissociative', 'stimulant'],
+    name: 'TUNNEL VISION',
+    desc: 'Precision Snap: +38% Cast dmg & heavy stagger vs. unarmored foes.',
+    accent: '#5effb8',
+  },
+  {
+    id: 'cast_tri_mix',
+    organ: 'cast',
+    key: 'tri_mix',
+    families: ['psychedelic', 'dissociative', 'stimulant'],
+    name: 'POLY-SYNTHESIS',
+    desc: 'Tri-Mix Resonance: +1 max Cast, +28% Cast dmg, +1 pierce & Prism Split I.',
+    accent: '#ffd54f',
+  },
+  {
+    id: 'cast_overdose',
+    organ: 'cast',
+    key: 'overdose',
+    families: [],
+    name: 'PURE OVERDOSE',
+    desc: '3× pure Compound stack: +25% bonus Cast power & amplified effect.',
+    accent: '#ff2a9d',
+  },
+  // DASH universal reactions
+  {
+    id: 'dash_psy_dis',
+    organ: 'dash',
+    key: 'psy_dis',
+    families: ['psychedelic', 'dissociative'],
+    name: 'LUCID DREAM',
+    desc: 'Slow + Refract: Dash leaves a 45-dmg crystal pulse at origin that slows foes.',
+    accent: '#6cf2ff',
+  },
+  {
+    id: 'dash_psy_stim',
+    organ: 'dash',
+    key: 'psy_stim',
+    families: ['psychedelic', 'stimulant'],
+    name: 'SYNESTHESIA',
+    desc: 'Chain Sparks: Dash wake dmg ×1.7 and +14% bonus move speed.',
+    accent: '#ff8a3d',
+  },
+  {
+    id: 'dash_dis_stim',
+    organ: 'dash',
+    key: 'dis_stim',
+    families: ['dissociative', 'stimulant'],
+    name: 'TUNNEL VISION',
+    desc: 'Precision Snap: blink over gaps & perfect dodges refund 1 Cast charge.',
+    accent: '#5effb8',
+  },
+  {
+    id: 'dash_tri_mix',
+    organ: 'dash',
+    key: 'tri_mix',
+    families: ['psychedelic', 'dissociative', 'stimulant'],
+    name: 'POLY-SYNTHESIS',
+    desc: 'Tri-Mix Resonance: Gap-Blink, -16% CD & 75-dmg shockwave on arrival.',
+    accent: '#ffd54f',
+  },
+  {
+    id: 'dash_overdose',
+    organ: 'dash',
+    key: 'overdose',
+    families: [],
+    name: 'PURE OVERDOSE',
+    desc: '3× pure Compound stack: +25% bonus Dash trail/speed & -8% CD.',
+    accent: '#ff2a9d',
   },
 ];
 
-export interface BoonDef {
-  id: string;
+export interface DmtTierInfo {
+  emptySlots: number;
+  tier: 1 | 2 | 3 | 4;
+  label: string;
+  mult: number;
+  slashPreview: string;
+  castPreview: string;
+  dashPreview: string;
+}
+
+export const DMT_TIERS: DmtTierInfo[] = [
+  {
+    emptySlots: 0,
+    tier: 1,
+    label: 'THRESHOLD SEAL',
+    mult: 1.0,
+    slashPreview: '+28px arc, +28% Slash dmg, 2 finisher shards',
+    castPreview: 'Prism Split I, +1 pierce, +28% Cast & Crystal dmg',
+    dashPreview: 'Gap-Blink, -16% CD, 45-dmg arrival Nova',
+  },
+  {
+    emptySlots: 1,
+    tier: 2,
+    label: 'SUB-BREAKTHROUGH',
+    mult: 1.45,
+    slashPreview: '+46px arc, +52% Slash dmg, 3 finisher shards',
+    castPreview: 'Prism Split II, +2 pierce, +52% Cast & Crystal dmg',
+    dashPreview: 'Gap-Blink, -24% CD, 75-dmg arrival Nova',
+  },
+  {
+    emptySlots: 2,
+    tier: 3,
+    label: 'WAITING ROOM SEAL',
+    mult: 2.0,
+    slashPreview: '+66px arc, +78% Slash dmg, 5 finisher shards',
+    castPreview: 'Twin Hyper-Rail, Prism Split III, +3 pierce, +75% Cast dmg',
+    dashPreview: 'Gap-Blink, -30% CD, 110-dmg arrival Nova',
+  },
+  {
+    emptySlots: 3,
+    tier: 4,
+    label: 'FULL BREAKTHROUGH',
+    mult: 2.8,
+    slashPreview: '+88px arc, +108% Slash dmg, 7 finisher shards',
+    castPreview: '3-Ray Hyper-Rail, Prism Split IV, +4 pierce, +95% Cast dmg',
+    dashPreview: 'Gap-Blink, -36% CD, 145-dmg arrival Nova + crisp i-frames',
+  },
+];
+
+export function getDmtTierForEmptySlots(emptySlots: number): DmtTierInfo {
+  const clamped = Math.max(0, Math.min(MAX_ORGAN_SLOTS, Math.floor(emptySlots)));
+  return DMT_TIERS[clamped] ?? DMT_TIERS[0];
+}
+
+export type RelicCategory = 'set' | 'setting';
+
+export type SetSettingId =
+  | 'beginners_mind'
+  | 'letting_go'
+  | 'hyper_fixation'
+  | 'deja_vu'
+  | 'white_knuckling'
+  | 'lucid_curiosity'
+  | 'ticking_clock'
+  | 'box_fan'
+  | 'bedroom_tapestry'
+  | 'nightstand_water'
+  | 'incense_smoke'
+  | 'dimmer_switch';
+
+export interface SetSettingItemDef {
+  id: SetSettingId;
+  category: RelicCategory;
   name: string;
-  patron: PatronId;
-  region: BrainRegionId;
-  slot: BoonSlot;
+  tagline: string;
+  desc: string;
   accent: string;
-  maxRank: number;
+  symbol: string;
+}
+
+export const SET_SETTING_CATALOG: SetSettingItemDef[] = [
+  // SET (Mindset)
+  {
+    id: 'beginners_mind',
+    category: 'set',
+    name: "BEGINNER'S MIND",
+    tagline: 'EMPTY VESSEL',
+    desc: '+6% Crit chance & +3% Move speed for EVERY empty Compound slot (including DMT-crystallized empty slots).',
+    accent: '#ffd54f',
+    symbol: '◯',
+  },
+  {
+    id: 'letting_go',
+    category: 'set',
+    name: 'LETTING GO',
+    tagline: 'SURRENDER THE GRIP',
+    desc: 'Standing still for 0.65s builds a Phase Shield that absorbs the next hit and heals 12 HP (10s CD).',
+    accent: '#00e5ff',
+    symbol: '≈',
+  },
+  {
+    id: 'hyper_fixation',
+    category: 'set',
+    name: 'HYPER-FIXATION',
+    tagline: 'TUNNEL FOCUS',
+    desc: 'Hitting the same foe 3× locks a tether on them: your Cast bullets home toward them for +30% dmg.',
+    accent: '#ff2a9d',
+    symbol: '◎',
+  },
+  {
+    id: 'deja_vu',
+    category: 'set',
+    name: 'DEJA VU',
+    tagline: 'LOOPING MEMORY',
+    desc: 'Every 3rd Dash fires a free phantom Cast bolt from where you left toward the nearest enemy.',
+    accent: '#b388ff',
+    symbol: '↺',
+  },
+  {
+    id: 'white_knuckling',
+    category: 'set',
+    name: 'WHITE KNUCKLING',
+    tagline: 'HOLDING ON TOO TIGHT',
+    desc: 'Below 45% HP: +35% all damage & +18% speed, but healing is 30% weaker.',
+    accent: '#ff5a36',
+    symbol: '⚡',
+  },
+  {
+    id: 'lucid_curiosity',
+    category: 'set',
+    name: 'LUCID CURIOSITY',
+    tagline: 'OPEN SYNTHESIS',
+    desc: 'Each reacting Action Organ grants +18% all damage & +12 Max HP (up to 3 organs).',
+    accent: '#c6ff00',
+    symbol: '✳',
+  },
+  // SETTING (Physical Room Around You)
+  {
+    id: 'ticking_clock',
+    category: 'setting',
+    name: 'TICKING WALL CLOCK',
+    tagline: 'TWO-SECOND PULSE',
+    desc: 'Every 2.0s a pulse ticks — Slashing or Casting near the beat guarantees a Crit with a chime.',
+    accent: '#ffd447',
+    symbol: '◷',
+  },
+  {
+    id: 'box_fan',
+    category: 'setting',
+    name: 'BOX FAN WHITE NOISE',
+    tagline: 'STEADY HUM',
+    desc: 'Continuous ambient field slows enemy bullets near you by 30% and gently curves them off-line.',
+    accent: '#7ce8ff',
+    symbol: '✺',
+  },
+  {
+    id: 'bedroom_tapestry',
+    category: 'setting',
+    name: 'BEDROOM TAPESTRY',
+    tagline: 'RIPPLING WALLS',
+    desc: 'Dashing near an arena edge bounces you inward, instantly resets Dash cooldown, and adds +12% Surge.',
+    accent: '#ff6ec7',
+    symbol: '≋',
+  },
+  {
+    id: 'nightstand_water',
+    category: 'setting',
+    name: 'GLASS OF WATER',
+    tagline: 'NIGHTSTAND ANCHOR',
+    desc: 'Once per chamber, dropping below 30% HP splashes a calm wave: slows foes 2.5s & heals 18 HP.',
+    accent: '#34f5a8',
+    symbol: '💧',
+  },
+  {
+    id: 'incense_smoke',
+    category: 'setting',
+    name: 'INCENSE SMOKE',
+    tagline: 'CURLING DRIFT',
+    desc: 'Dashing trails calming smoke that boosts Psychedelic damage +30% and briefly breaks enemy aim.',
+    accent: '#d9a7ff',
+    symbol: '☁',
+  },
+  {
+    id: 'dimmer_switch',
+    category: 'setting',
+    name: 'DIMMER SWITCH',
+    tagline: 'ROOM LIGHTING',
+    desc: 'Chambers alternate DIM (foes 16% slower, +25% crit dmg) and BRIGHT (+15% speed, +1 max Cast).',
+    accent: '#ffe082',
+    symbol: '◐',
+  },
+];
+
+export function getSetSettingById(id: SetSettingId): SetSettingItemDef | undefined {
+  return SET_SETTING_CATALOG.find((item) => item.id === id);
+}
+
+export type EntityPatron = 'mantis' | 'elf';
+
+export type EntityBoonId =
+  | 'mantis_lens'
+  | 'mantis_scalpel'
+  | 'mantis_calm'
+  | 'elf_origami'
+  | 'elf_giggle'
+  | 'elf_hyper';
+
+export interface EntityBoonDef {
+  id: EntityBoonId;
+  patron: EntityPatron;
+  name: string;
+  tagline: string;
   summary: string;
-  rankDetails: [string, string, string];
+  effectPerStack: string;
+  accent: string;
+  symbol: string;
+}
+
+export const ENTITY_BOONS: EntityBoonDef[] = [
+  // MANTIS OBSERVER (3 unique surgical blessings — never take organ or relic slots!)
+  {
+    id: 'mantis_lens',
+    patron: 'mantis',
+    name: 'COMPOUND EYE',
+    tagline: 'SURGICAL CALIBRATION',
+    summary: 'Precision mantis optics lock onto weak points and peel golden Aegis shields clean off.',
+    effectPerStack: '+16% Crit chance, +45% Aegis armor shred, and breaking armor heals +6 HP.',
+    accent: '#2ef2ff',
+    symbol: '◉',
+  },
+  {
+    id: 'mantis_scalpel',
+    patron: 'mantis',
+    name: 'OBSERVATION SLIT',
+    tagline: 'RESONANCE INCISION',
+    summary: 'Your 3rd Slash cuts a bright golden surgical beam straight through the room behind your swing.',
+    effectPerStack: 'Hit-3 fires a piercing 42-dmg surgical beam & boosts finisher damage +25%.',
+    accent: '#34f5a8',
+    symbol: '☤',
+  },
+  {
+    id: 'mantis_calm',
+    patron: 'mantis',
+    name: 'STEADY BREATH',
+    tagline: 'ANESTHESIA FIELD',
+    summary: 'Clinical stillness cushions impacts so a single mistake never snowballs into a chain-hit.',
+    effectPerStack: '+25 Max HP (+30 heal on pick) & taking damage triggers brief slow-mo + extra grace i-frames.',
+    accent: '#7ce8ff',
+    symbol: '✚',
+  },
+  // MACHINE ELVES (3 unique hyper-geometry toy blessings — never take organ or relic slots!)
+  {
+    id: 'elf_origami',
+    patron: 'elf',
+    name: 'SELF-FOLDING TOY',
+    tagline: 'GEOMETRIC RICOCHET',
+    summary: 'Your Cast rounds bounce off arena edges and pillars as homing jewel bolts.',
+    effectPerStack: '+1 wall/pillar homing bounce, +22% Cast & Crystal dmg (+1 Max Cast on first stack).',
+    accent: '#ff33b8',
+    symbol: '❖',
+  },
+  {
+    id: 'elf_giggle',
+    patron: 'elf',
+    name: 'SINGING CUBE',
+    tagline: 'KINETIC TRICKSTER',
+    summary: 'Dashing tosses a humming neon prism cube behind you that pops into a slowing jewel blast.',
+    effectPerStack: 'Every Dash drops a Singing Cube: detonates after 0.5s for 65 AoE dmg & 2s slow.',
+    accent: '#ffd447',
+    symbol: '⬡',
+  },
+  {
+    id: 'elf_hyper',
+    patron: 'elf',
+    name: 'INSIDE-OUT GRIN',
+    tagline: 'BREAKTHROUGH CARNIVAL',
+    summary: 'Turns every phase shift into a confetti storm of homing jewel darts and supercharges Ego Death.',
+    effectPerStack: '+30% Surge gain, +25% Ego Death dmg, and crossing Threshold/Breakthrough bursts homing darts.',
+    accent: '#ff70e8',
+    symbol: '✦',
+  },
+];
+
+export function getEntityBoonsByPatron(patron: EntityPatron): EntityBoonDef[] {
+  return ENTITY_BOONS.filter((b) => b.patron === patron);
+}
+
+export function getEntityBoonById(id: EntityBoonId): EntityBoonDef | undefined {
+  return ENTITY_BOONS.find((b) => b.id === id);
+}
+
+export interface DmtSealState {
+  emptySlots: number; // 0..3 empty slots crystallized at seal time
+  tier: 1 | 2 | 3 | 4;
+  resonance: number; // Chapter IV / Loop 4+ bonus stacks
+}
+
+export interface OrganState {
+  slots: CompoundFamily[]; // max 3
+  potencyBonus: number; // overflow distillation stacks
+  dmtSeal: DmtSealState | null;
+}
+
+export interface CompoundOffer {
+  organ: OrganId;
+  family: CompoundFamily;
+  isDistill: boolean; // true if organ already has 3 compounds (unsealed)
+  isResonance?: boolean; // true in Ch. IV / Loop 4+ when all organs are sealed
 }
 
 export interface RunBuild {
-  boons: Record<string, number>;
+  organs: Record<OrganId, OrganState>;
+  items: SetSettingId[]; // permanent, max 5
+  entityBoons: Partial<Record<EntityBoonId, number>>; // Mantis & Machine Elf stackable blessings
   rerollsLeft: number;
+  salvageBonusTraces: number;
   /** < 0 = Skeptic / Lucid, > 0 = Open / Hyperspace */
   alignment: number;
+  /** Chamber counter used by Dimmer Switch (even = DIM, odd = BRIGHT) */
+  chamberCounter: number;
 }
 
 export type MetaUpgradeId =
@@ -135,43 +712,43 @@ export interface WeaponDef {
 
 export const WEAPONS: WeaponDef[] = [
   {
+    id: 'scythe',
+    name: 'VOID SCYTHE',
+    tag: 'WIDE ARC · PULL & 360° SLAM',
+    accent: '#ff168a',
+    unlockCost: 0,
+    summary: 'Wide 240° sweeping crescent around you. Pulls foes in on hits 1–2 and slams 360° on hit 3.',
+    comboSpeedMult: 0.90,
+    damageMult: 1.24,
+    reachMult: 1.25,
+    thresholdMult: 1.08,
+    finisherMult: 1.78,
+  },
+  {
     id: 'blade',
-    name: 'PRISM BLADE',
-    tag: 'PARRY · WAVE FINISHER',
+    name: 'TUNING ROD',
+    tag: 'LONG RECTANGLE · TIP CRIT',
     accent: '#00e5ff',
     unlockCost: 0,
-    summary: 'Balanced 3-hit blade. Wide bullet-deflect arc and a piercing energy wave on hit 3.',
-    comboSpeedMult: 1.0,
-    damageMult: 1.0,
+    summary: 'Long narrow corridor thrust that skewers lined-up enemies. Outer tip deals guaranteed Crit!',
+    comboSpeedMult: 1.04,
+    damageMult: 0.90,
     reachMult: 1.0,
-    thresholdMult: 1.0,
-    finisherMult: 1.65,
+    thresholdMult: 1.05,
+    finisherMult: 1.55,
   },
   {
     id: 'daggers',
-    name: 'TWIN DAGGERS',
-    tag: 'STEP-IN · MARK DETONATE',
+    name: 'ASTRAL PENDULUM',
+    tag: 'DISTANT CIRCLE · NO POINT-BLANK',
     accent: '#c6ff00',
     unlockCost: 0,
-    summary: 'Rapid lunging daggers that stack Marks on hit. Hit 3 or Dashing nearby detonates all Marks.',
-    comboSpeedMult: 1.42,
-    damageMult: 0.72,
-    reachMult: 0.84,
-    thresholdMult: 1.32,
-    finisherMult: 1.45,
-  },
-  {
-    id: 'scythe',
-    name: 'VOID SCYTHE',
-    tag: '240° PULL · 360° SLAM',
-    accent: '#ff168a',
-    unlockCost: 40,
-    summary: 'Huge sweeping scythe that pulls foes inward on hits 1–2 and slams a 360° shockwave on hit 3.',
-    comboSpeedMult: 0.74,
-    damageMult: 1.36,
-    reachMult: 1.38,
+    summary: 'Snaps a glowing mandala circle at range (dead-zone point-blank!). Bullseye crits & hit-3 collapse.',
+    comboSpeedMult: 1.10,
+    damageMult: 0.96,
+    reachMult: 1.0,
     thresholdMult: 1.15,
-    finisherMult: 1.95,
+    finisherMult: 1.65,
   },
 ];
 
@@ -184,6 +761,7 @@ export interface MetaSave {
   upgrades: Record<MetaUpgradeId, number>;
   runsPlayed: number;
   bestChamber: number;
+  bestLoop: number;
   victories: number;
   totalEgoDeaths: number;
   selectedWeapon: WeaponId;
@@ -196,6 +774,11 @@ export interface CombatModifiers {
   moveSpeedMult: number;
   thresholdGainMult: number;
   thresholdDecayMult: number;
+  /** Progressive unlock cap based on DMT seals: 33 -> 66 -> 100 -> 100 (Dissolution) */
+  thresholdCap: number;
+  dmtSealedCount: number;
+  egoDeathUnlocked: boolean;
+  fullDissolution: boolean;
   deathDefiance: number;
   egoDamage: number;
   egoRadius: number;
@@ -206,13 +789,22 @@ export interface CombatModifiers {
   slashArcBonus: number;
   slashThresholdBonus: number;
   slashBreakthroughWave: boolean;
+  slashWaveCount: number;
+  slashDmtShards: number;
+  slashFinisherRing: boolean;
+  slashHomingBolts: number;
   crossingCritMult: number;
+  critChance: number;
   castBurstCount: number;
+  castDmtDirectRays: number;
   castDamageMult: number;
   castPierce: number;
-  crystalPrismRank: number;      // Mantis: Prism Split laser beams
-  crystalNovaRank: number;       // Elves: AoE shock-ring pulse
-  crystalSiphonRank: number;     // Log: Gravity pull + Cast charge refund
+  maxCastCharges: number;
+  castCascadeShards: boolean;
+  castHeavyStagger: boolean;
+  crystalPrismRank: number;
+  crystalNovaRank: number;
+  crystalSiphonRank: number;
   mirrorExtraRays: number;
   mirrorDamageMult: number;
   castFractalOrbs: boolean;
@@ -220,196 +812,44 @@ export interface CombatModifiers {
   dashIFrameBonus: number;
   dashCooldownMult: number;
   dashPerfectSlowMo: boolean;
+  dashPerfectCastRefund: boolean;
   dashBlinkGap: boolean;
+  dashOriginDecoyDamage: number;
+  dashArrivalNovaDamage: number;
   armorShredMult: number;
   staggerBonusMult: number;
   breakthroughShards: number;
   waveClearHeal: number;
+  healMult: number;
   syncDamageScale: number;
   traceDropMult: number;
-  activeLinks: SynapseLinkDef[];
+  enemySpeedMult: number;
+  // Set & Setting relic flags
+  hasLettingGo: boolean;
+  hasHyperFixation: boolean;
+  hasDejaVu: boolean;
+  hasWhiteKnuckling: boolean;
+  hasTickingClock: boolean;
+  hasBoxFan: boolean;
+  hasBedroomTapestry: boolean;
+  hasNightstandWater: boolean;
+  hasIncenseSmoke: boolean;
+  dimmerState: 'none' | 'dim' | 'bright';
+  // Mantis & Machine Elf Entity Blessings
+  mantisArmorHeal: number;
+  mantisScalpelRank: number;
+  mantisCalmRank: number;
+  elfOrigamiBounces: number;
+  elfCubeDamage: number;
+  elfHyperDarts: number;
+  activeReactions: ChemicalReactionDef[];
 }
 
-export const PATRON_META: Record<
-  PatronId,
-  { label: string; shortLabel: string; accent: string; secondary: string }
-> = {
-  log: {
-    label: 'FIELD LOG',
-    shortLabel: 'LOG',
-    accent: '#00e5ff',
-    secondary: '#c6ff00',
-  },
-  mantis: {
-    label: 'MANTIS OBSERVERS',
-    shortLabel: 'MANTIS',
-    accent: '#34f5a8',
-    secondary: '#f2fff9',
-  },
-  elf: {
-    label: 'MACHINE ELVES',
-    shortLabel: 'ELVES',
-    accent: '#ff168a',
-    secondary: '#ffd447',
-  },
-};
-
-// 9 distinct, build-defining boons: 3 per Entity, 1 per Brain Region (Motor, Visual, Limbic)
-export const BOON_CATALOG: BoonDef[] = [
-  // =========================================================================
-  // FIELD LOG (Cyan-Lime — Steady, Tempo, Survival)
-  // =========================================================================
-  {
-    id: 'kinetic_sweep',
-    name: 'STEADY SWEEP',
-    patron: 'log',
-    region: 'motor',
-    slot: 'slash',
-    accent: '#00e5ff',
-    maxRank: 3,
-    summary: 'Widens your melee swing, builds extra Surge per hit, and heals you after every wave.',
-    rankDetails: [
-      '+20% Slash reach, +3% Surge per hit & +8 HP per wave clear.',
-      '+35% Slash reach, +5% Surge per hit & +14 HP per wave clear.',
-      '+52% Slash reach, +8% Surge per hit & +22 HP per wave clear.',
-    ],
-  },
-  {
-    id: 'crystal_siphon',
-    name: 'CRYSTAL SIPHON',
-    patron: 'log',
-    region: 'visual',
-    slot: 'cast',
-    accent: '#00e5ff',
-    maxRank: 3,
-    summary: 'Shooting a crystal creates a wide gravity vortex that vacuums enemies inward and crushes them.',
-    rankDetails: [
-      'Crystal hits vacuum foes in (285px) & deal 1.1x Cast DMG.',
-      'Huge vortex (340px), 1.45x Cast DMG & +1 Cast pierce.',
-      'Room-wide vortex (395px), 1.8x Cast DMG & +2 Cast pierce.',
-    ],
-  },
-  {
-    id: 'calm_reset',
-    name: 'CALM RESET',
-    patron: 'log',
-    region: 'limbic',
-    slot: 'ego',
-    accent: '#c6ff00',
-    maxRank: 3,
-    summary: 'Ego Death heals you and slows every surviving enemy in the room.',
-    rankDetails: [
-      'Ego Death heals +14 HP & slows surviving foes for 2.2s.',
-      'Ego Death heals +24 HP & slows surviving foes for 3.2s.',
-      'Ego Death heals +36 HP & slows surviving foes for 4.2s.',
-    ],
-  },
-
-  // =========================================================================
-  // MANTIS OBSERVERS (Emerald-White — Precision, Lasers, Control)
-  // =========================================================================
-  {
-    id: 'precision_cut',
-    name: 'CLEAN CUT',
-    patron: 'mantis',
-    region: 'motor',
-    slot: 'slash',
-    accent: '#34f5a8',
-    maxRank: 3,
-    summary: 'Heavy crits during Crossing & Breakthrough, plus slow-mo when dodging through bullets.',
-    rankDetails: [
-      '1.38x crit multiplier in Crossing/Breakthrough & bullet-dodge slow-mo.',
-      '1.68x crit multiplier, +0.08s Dash i-frames & bullet-dodge slow-mo.',
-      '2.05x crit multiplier, +0.16s Dash i-frames & bullet-dodge slow-mo.',
-    ],
-  },
-  {
-    id: 'prism_split',
-    name: 'PRISM SPLIT',
-    patron: 'mantis',
-    region: 'visual',
-    slot: 'cast',
-    accent: '#e8fff6',
-    maxRank: 3,
-    summary: 'Unlocks Prism Split: shooting a crystal refracts your Cast into homing laser beams.',
-    rankDetails: [
-      'Crystal hits split into 3 homing laser beams (1.15x Cast DMG).',
-      'Crystal hits split into 4 laser beams (1.4x DMG) & +1 Cast pierce.',
-      'Crystal hits split into 5 laser beams (1.7x DMG) & +2 Cast pierce.',
-    ],
-  },
-  {
-    id: 'ego_surge',
-    name: 'SHOCKWAVE AMP',
-    patron: 'mantis',
-    region: 'limbic',
-    slot: 'ego',
-    accent: '#34f5a8',
-    maxRank: 3,
-    summary: 'Boosts Ego Death blast radius & damage, and refunds Surge when hitting 3+ enemies.',
-    rankDetails: [
-      '+25 Ego Death DMG, +55px radius & 20% Surge refund on 3+ hits.',
-      '+55 Ego Death DMG, +105px radius & 35% Surge refund on 3+ hits.',
-      '+90 Ego Death DMG, +160px radius & 50% Surge refund on 3+ hits.',
-    ],
-  },
-
-  // =========================================================================
-  // MACHINE ELVES (Magenta-Gold — Chaos, Fractals, Mobility)
-  // =========================================================================
-  {
-    id: 'blink_step',
-    name: 'FOLD STEP',
-    patron: 'elf',
-    region: 'motor',
-    slot: 'dash',
-    accent: '#ff168a',
-    maxRank: 3,
-    summary: 'Dash blinks gaps with a shock trail, and Breakthrough slashes fire a crescent wave.',
-    rankDetails: [
-      'Gap-blink Dash with 20 trail DPS & Breakthrough slashes fire a wave.',
-      '32 trail DPS, +0.08s Dash i-frames & +15% all Slash damage.',
-      '46 trail DPS, +0.16s Dash i-frames & +30% all Slash damage.',
-    ],
-  },
-  {
-    id: 'crystal_nova',
-    name: 'CRYSTAL NOVA',
-    patron: 'elf',
-    region: 'visual',
-    slot: 'cast',
-    accent: '#ffd447',
-    maxRank: 3,
-    summary: 'Shooting a crystal triggers an exploding shock-ring, and Cast hits burst into mini-orbs.',
-    rankDetails: [
-      'Crystal hits detonate a 175px shock-ring (1.25x DMG) & Cast bursts into orbs.',
-      '210px shock-ring (1.55x DMG), 2-bolt Cast burst & bouncing mini-orbs.',
-      '245px shock-ring (1.9x DMG), 3-bolt Cast burst & bouncing mini-orbs.',
-    ],
-  },
-  {
-    id: 'breakthrough_shards',
-    name: 'BREAKTHROUGH NOVA',
-    patron: 'elf',
-    region: 'limbic',
-    slot: 'ego',
-    accent: '#ff168a',
-    maxRank: 3,
-    summary: 'Hitting 75% Breakthrough launches homing shards and boosts Sync damage & Trace drops.',
-    rankDetails: [
-      'Breakthrough fires 3 homing shards, +20% Sync power & +20% Traces.',
-      'Breakthrough fires 5 homing shards, +40% Sync power & +40% Traces.',
-      'Breakthrough fires 7 homing shards, +62% Sync power & +65% Traces.',
-    ],
-  },
-];
-
-// 12 Sanctuary upgrades (6 clean rows of 2)
 export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'cortex_stability',
-    name: 'MAX HEALTH',
-    desc: '+15 Max HP per rank.',
+    name: 'MIND RESILIENCE',
+    desc: '+15 Max HP per rank (base 75).',
     maxRank: 6,
     costs: [20, 40, 70, 110, 160, 220],
     accent: '#00e5ff',
@@ -425,7 +865,7 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'second_threshold',
     name: 'SECOND CHANCE',
-    desc: '+1 Death Defiance per run — revive with an Ego Death blast at 1 HP.',
+    desc: '+1 Death Defiance per run — revive with a shockwave at 1 HP.',
     maxRank: 3,
     costs: [60, 140, 240],
     accent: '#ff168a',
@@ -488,8 +928,8 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   },
   {
     id: 'deep_recall',
-    name: 'EXTRA REROLLS',
-    desc: '+1 Boon Reroll per run.',
+    name: 'REROLL & SALVAGE',
+    desc: '+1 Reroll / Salvage charge per run for Compounds & Set/Setting offers.',
     maxRank: 5,
     costs: [25, 55, 95, 145, 200],
     accent: '#ffd447',
@@ -529,10 +969,11 @@ export function createDefaultMetaSave(): MetaSave {
     },
     runsPlayed: 0,
     bestChamber: 0,
+    bestLoop: 0,
     victories: 0,
     totalEgoDeaths: 0,
-    selectedWeapon: 'blade',
-    unlockedWeapons: ['blade', 'daggers'],
+    selectedWeapon: 'scythe',
+    unlockedWeapons: ['scythe', 'blade', 'daggers'],
   };
 }
 
@@ -555,6 +996,7 @@ export function loadMetaSave(): MetaSave {
     base.traces = clampInt(parsed.traces, 0, 9999999);
     base.runsPlayed = clampInt(parsed.runsPlayed, 0, 999999);
     base.bestChamber = clampInt(parsed.bestChamber, 0, 999);
+    base.bestLoop = clampInt(parsed.bestLoop, 0, 999);
     base.victories = clampInt(parsed.victories, 0, 999999);
     base.totalEgoDeaths = clampInt(
       parsed.totalEgoDeaths ?? parsed.totalRealityDrops,
@@ -572,7 +1014,7 @@ export function loadMetaSave(): MetaSave {
       }
     }
 
-    const unlockedSet = new Set<WeaponId>(['blade', 'daggers']);
+    const unlockedSet = new Set<WeaponId>(['scythe', 'blade', 'daggers']);
     if (Array.isArray(parsed.unlockedWeapons)) {
       for (const entry of parsed.unlockedWeapons) {
         if (isWeaponId(entry)) {
@@ -585,7 +1027,7 @@ export function loadMetaSave(): MetaSave {
     if (isWeaponId(parsed.selectedWeapon) && unlockedSet.has(parsed.selectedWeapon)) {
       base.selectedWeapon = parsed.selectedWeapon;
     } else {
-      base.selectedWeapon = 'blade';
+      base.selectedWeapon = 'scythe';
     }
   } catch {
     return base;
@@ -605,101 +1047,220 @@ export function saveMetaSave(save: MetaSave): void {
 export function createInitialRunBuild(meta: MetaSave): RunBuild {
   const rerolls = clampInt(meta?.upgrades?.deep_recall ?? 0, 0, 5);
   return {
-    boons: {},
+    organs: {
+      slash: { slots: [], potencyBonus: 0, dmtSeal: null },
+      cast: { slots: [], potencyBonus: 0, dmtSeal: null },
+      dash: { slots: [], potencyBonus: 0, dmtSeal: null },
+    },
+    items: [],
+    entityBoons: {},
     rerollsLeft: rerolls,
+    salvageBonusTraces: 0,
     alignment: 0,
+    chamberCounter: 0,
   };
 }
 
-export function getBoonById(id: string): BoonDef | undefined {
-  return BOON_CATALOG.find((b) => b.id === id);
-}
-
-export function grantBoon(build: RunBuild, boonId: string): number {
-  const def = getBoonById(boonId);
-  if (!def) return 0;
-  const current = clampInt(build.boons[boonId] ?? 0, 0, def.maxRank);
-  const next = Math.min(def.maxRank, current + 1);
-  build.boons[boonId] = next;
+export function grantEntityBoon(build: RunBuild, id: EntityBoonId): number {
+  if (!build.entityBoons) build.entityBoons = {};
+  const next = (build.entityBoons[id] ?? 0) + 1;
+  build.entityBoons[id] = next;
   return next;
 }
 
-export function getBrainRegionRanks(build: RunBuild): Record<BrainRegionId, number> {
-  const counts: Record<BrainRegionId, number> = { motor: 0, visual: 0, limbic: 0 };
-  for (const boon of BOON_CATALOG) {
-    const r = build?.boons?.[boon.id] ?? 0;
-    if (r > 0) counts[boon.region] += r;
+export function getDmtSealedCount(build: RunBuild): number {
+  let n = 0;
+  for (const id of ORGAN_IDS) {
+    if (build.organs[id].dmtSeal) n++;
   }
-  return counts;
+  return n;
 }
 
-export function getActiveSynapseLinks(build: RunBuild): SynapseLinkDef[] {
-  const ranks = getBrainRegionRanks(build);
-  return SYNAPSE_LINKS.filter((link) => link.regions.every((reg) => ranks[reg] > 0));
+export function getUnsealedOrgans(build: RunBuild): OrganId[] {
+  return ORGAN_IDS.filter((id) => !build.organs[id].dmtSeal);
 }
 
-export function rollBoonChoices(
+export function getTotalEmptyCompoundSlots(build: RunBuild): number {
+  let empty = 0;
+  for (const id of ORGAN_IDS) {
+    const org = build.organs[id];
+    empty += Math.max(0, MAX_ORGAN_SLOTS - org.slots.length);
+  }
+  return empty;
+}
+
+export function countFamilyInOrgan(org: OrganState, fam: CompoundFamily): number {
+  let c = 0;
+  for (const s of org.slots) if (s === fam) c++;
+  return c;
+}
+
+export function getOrganReactions(organId: OrganId, org: OrganState): ChemicalReactionDef[] {
+  const hasPsy = org.slots.includes('psychedelic');
+  const hasDis = org.slots.includes('dissociative');
+  const hasStim = org.slots.includes('stimulant');
+  const isTriMix = hasPsy && hasDis && hasStim;
+  const isOverdose =
+    org.slots.length === MAX_ORGAN_SLOTS &&
+    org.slots[0] === org.slots[1] &&
+    org.slots[1] === org.slots[2];
+
+  // Exclusive 1-reaction-per-organ rule so 3x Overdose, 2+1 Pair, and 1+1+1 Tri-Mix stay balanced!
+  const out: ChemicalReactionDef[] = [];
+  for (const r of CHEMICAL_REACTIONS) {
+    if (r.organ !== organId) continue;
+    if (isTriMix) {
+      if (r.key === 'tri_mix') out.push(r);
+    } else if (isOverdose) {
+      if (r.key === 'overdose') out.push(r);
+    } else {
+      if (r.key === 'psy_dis' && hasPsy && hasDis) out.push(r);
+      else if (r.key === 'psy_stim' && hasPsy && hasStim) out.push(r);
+      else if (r.key === 'dis_stim' && hasDis && hasStim) out.push(r);
+    }
+  }
+  return out;
+}
+
+export function getAllActiveReactions(build: RunBuild): ChemicalReactionDef[] {
+  const all: ChemicalReactionDef[] = [];
+  for (const id of ORGAN_IDS) {
+    all.push(...getOrganReactions(id, build.organs[id]));
+  }
+  return all;
+}
+
+export function previewNewReactions(
+  build: RunBuild,
+  organId: OrganId,
+  family: CompoundFamily
+): ChemicalReactionDef[] {
+  const org = build.organs[organId];
+  if (org.dmtSeal || org.slots.length >= MAX_ORGAN_SLOTS) return [];
+  const before = new Set(getOrganReactions(organId, org).map((r) => r.id));
+  const simulated: OrganState = {
+    ...org,
+    slots: [...org.slots, family],
+  };
+  return getOrganReactions(organId, simulated).filter((r) => !before.has(r.id));
+}
+
+export function attachCompound(
+  build: RunBuild,
+  organId: OrganId,
+  family: CompoundFamily
+): { distilled: boolean; resonance: boolean; newReactions: ChemicalReactionDef[] } {
+  const org = build.organs[organId];
+  if (org.dmtSeal) {
+    // Chapter IV DMT Resonance amplification when all organs are sealed
+    org.dmtSeal.resonance += 1;
+    return { distilled: false, resonance: true, newReactions: [] };
+  }
+  if (org.slots.length >= MAX_ORGAN_SLOTS) {
+    org.potencyBonus += 1;
+    return { distilled: true, resonance: false, newReactions: [] };
+  }
+  const newReactions = previewNewReactions(build, organId, family);
+  org.slots.push(family);
+  return { distilled: false, resonance: false, newReactions };
+}
+
+export function attachDmtSeal(build: RunBuild, organId: OrganId): DmtSealState | null {
+  const org = build.organs[organId];
+  if (org.dmtSeal) return null;
+  const emptySlots = Math.max(0, MAX_ORGAN_SLOTS - org.slots.length);
+  const tierInfo = getDmtTierForEmptySlots(emptySlots);
+  org.dmtSeal = {
+    emptySlots,
+    tier: tierInfo.tier,
+    resonance: 0,
+  };
+  return org.dmtSeal;
+}
+
+export function attachSetSettingItem(build: RunBuild, itemId: SetSettingId): boolean {
+  if (build.items.length >= MAX_SET_SETTING_SLOTS) return false;
+  if (build.items.includes(itemId)) return false;
+  build.items.push(itemId);
+  return true;
+}
+
+const ALL_FAMILIES: CompoundFamily[] = ['psychedelic', 'dissociative', 'stimulant'];
+
+/**
+ * Roll 3 organ-bound Compound offers across unsealed organs so starving an organ
+ * for a stronger DMT Seal is a genuine tactical choice!
+ * If all 3 organs are already sealed (Chapter IV), rolls DMT Resonance boosters.
+ */
+export function rollCompoundOffers(
   build: RunBuild,
   count = 3,
-  patronBias?: PatronId
-): BoonDef[] {
-  const targetCount = Math.max(0, Math.floor(count));
-  if (targetCount === 0) return [];
+  familyBias?: CompoundFamily
+): CompoundOffer[] {
+  const unsealed = getUnsealedOrgans(build);
+  const offers: CompoundOffer[] = [];
 
-  const pool = BOON_CATALOG.filter((b) => (build.boons[b.id] ?? 0) < b.maxRank);
-  if (pool.length <= targetCount) {
-    return [...pool];
+  if (unsealed.length === 0) {
+    // Chapter IV: all 3 organs sealed -> offer DMT Resonance boosters for each organ!
+    const shuffledOrgans = [...ORGAN_IDS].sort(() => Math.random() - 0.5);
+    for (let i = 0; i < Math.min(count, shuffledOrgans.length); i++) {
+      const fam = ALL_FAMILIES[Math.floor(Math.random() * ALL_FAMILIES.length)];
+      offers.push({
+        organ: shuffledOrgans[i],
+        family: fam,
+        isDistill: false,
+        isResonance: true,
+      });
+    }
+    return offers;
   }
 
-  // Prefer offering 1 boon from each Brain Region when possible so the player chooses which part of the brain to upgrade!
-  const remaining = [...pool];
-  const picked: BoonDef[] = [];
-  const regions: BrainRegionId[] = ['motor', 'visual', 'limbic'];
-
-  if (patronBias) {
-    const biasedPool = remaining.filter((b) => b.patron === patronBias);
-    if (biasedPool.length > 0) {
-      const chosen = biasedPool[Math.floor(Math.random() * biasedPool.length)];
-      picked.push(chosen);
-      const idx = remaining.indexOf(chosen);
-      if (idx >= 0) remaining.splice(idx, 1);
+  // Spread offers across distinct unsealed organs first so player chooses which organ to invest in vs. starve
+  const shuffledOrgans = [...unsealed].sort(() => Math.random() - 0.5);
+  const shuffledFams = [...ALL_FAMILIES].sort(() => Math.random() - 0.5);
+  if (familyBias) {
+    const idx = shuffledFams.indexOf(familyBias);
+    if (idx > 0) {
+      shuffledFams.splice(idx, 1);
+      shuffledFams.unshift(familyBias);
     }
   }
 
-  for (const reg of regions) {
-    if (picked.length >= targetCount) break;
-    if (picked.some((p) => p.region === reg)) continue;
-    const regPool = remaining.filter((b) => b.region === reg);
-    if (regPool.length === 0) continue;
-    const weights = regPool.map((b) => (patronBias && b.patron === patronBias ? 2.6 : 1.0));
-    const total = weights.reduce((a, w) => a + w, 0);
-    let roll = Math.random() * total;
-    let chosen = regPool[regPool.length - 1];
-    for (let i = 0; i < regPool.length; i++) {
-      roll -= weights[i];
-      if (roll <= 0) {
-        chosen = regPool[i];
-        break;
-      }
+  const usedPairs = new Set<string>();
+  for (let i = 0; i < count; i++) {
+    const organ = shuffledOrgans[i % shuffledOrgans.length];
+    let family = shuffledFams[i % shuffledFams.length];
+    let tries = 0;
+    while (usedPairs.has(`${organ}:${family}`) && tries < 6) {
+      family = ALL_FAMILIES[Math.floor(Math.random() * ALL_FAMILIES.length)];
+      tries++;
     }
-    picked.push(chosen);
-    const idx = remaining.indexOf(chosen);
-    if (idx >= 0) remaining.splice(idx, 1);
+    usedPairs.add(`${organ}:${family}`);
+    offers.push({
+      organ,
+      family,
+      isDistill: build.organs[organ].slots.length >= MAX_ORGAN_SLOTS,
+    });
   }
-
-  while (picked.length < targetCount && remaining.length > 0) {
-    const chosenIdx = Math.floor(Math.random() * remaining.length);
-    picked.push(remaining[chosenIdx]);
-    remaining.splice(chosenIdx, 1);
-  }
-
-  return picked;
+  return offers;
 }
 
-function getRank(build: RunBuild, id: string): number {
-  const def = getBoonById(id);
-  const max = def ? def.maxRank : 3;
-  return clampInt(build?.boons?.[id] ?? 0, 0, max);
+export function rollSetSettingChoices(build: RunBuild, count = 3): SetSettingItemDef[] {
+  const owned = new Set(build.items);
+  const pool = SET_SETTING_CATALOG.filter((item) => !owned.has(item.id));
+  if (pool.length <= count) return [...pool];
+
+  // Try to include at least 1 SET and 1 SETTING in every 3-card offer
+  const sets = pool.filter((i) => i.category === 'set').sort(() => Math.random() - 0.5);
+  const settings = pool.filter((i) => i.category === 'setting').sort(() => Math.random() - 0.5);
+  const picked: SetSettingItemDef[] = [];
+  if (sets.length > 0 && picked.length < count) picked.push(sets.shift()!);
+  if (settings.length > 0 && picked.length < count) picked.push(settings.shift()!);
+  const rest = [...sets, ...settings].sort(() => Math.random() - 0.5);
+  while (picked.length < count && rest.length > 0) {
+    picked.push(rest.shift()!);
+  }
+  return picked.sort(() => Math.random() - 0.5);
 }
 
 export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatModifiers {
@@ -715,104 +1276,290 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
   const egoMendRank = clampInt(meta?.upgrades?.ego_mending ?? 0, 0, 5);
   const crystalTuneRank = clampInt(meta?.upgrades?.crystal_tuning ?? 0, 0, 4);
 
-  // 9 Brain-Region Boons
-  const kineticSweep = getRank(build, 'kinetic_sweep');
-  const crystalSiphon = getRank(build, 'crystal_siphon');
-  const calmReset = getRank(build, 'calm_reset');
+  const slashOrg = build.organs.slash;
+  const castOrg = build.organs.cast;
+  const dashOrg = build.organs.dash;
 
-  const precisionCut = getRank(build, 'precision_cut');
-  const prismSplit = getRank(build, 'prism_split');
-  const egoSurge = getRank(build, 'ego_surge');
+  const sPsy = countFamilyInOrgan(slashOrg, 'psychedelic');
+  const sDis = countFamilyInOrgan(slashOrg, 'dissociative');
+  const sStim = countFamilyInOrgan(slashOrg, 'stimulant');
+  const sPot = 1 + slashOrg.potencyBonus * 0.16;
 
-  const blinkStep = getRank(build, 'blink_step');
-  const crystalNova = getRank(build, 'crystal_nova');
-  const breakthroughShardsRank = getRank(build, 'breakthrough_shards');
+  const cPsy = countFamilyInOrgan(castOrg, 'psychedelic');
+  const cDis = countFamilyInOrgan(castOrg, 'dissociative');
+  const cStim = countFamilyInOrgan(castOrg, 'stimulant');
+  const cPot = 1 + castOrg.potencyBonus * 0.16;
 
-  // Active Synapse Links across Brain Regions
-  const activeLinks = getActiveSynapseLinks(build);
-  const hasHandEye = activeLinks.some((l) => l.id === 'hand_eye');
-  const hasVision = activeLinks.some((l) => l.id === 'vision');
-  const hasAdrenal = activeLinks.some((l) => l.id === 'adrenal');
-  const hasCoherence = activeLinks.some((l) => l.id === 'coherence');
+  const dPsy = countFamilyInOrgan(dashOrg, 'psychedelic');
+  const dDis = countFamilyInOrgan(dashOrg, 'dissociative');
+  const dStim = countFamilyInOrgan(dashOrg, 'stimulant');
+  const dPot = 1 + dashOrg.potencyBonus * 0.16;
 
-  const maxHp = 75 + cortexRank * 15 + (hasCoherence ? 15 : 0);
-  const moveSpeedMult = Number((1.0 + (hasAdrenal ? 0.12 : 0)).toFixed(3));
-  const thresholdGainMult = Number((1.0 + tempoRank * 0.15 + (hasVision ? 0.15 : 0)).toFixed(3));
+  const activeReactions = getAllActiveReactions(build);
+  const hasR = (id: string) => activeReactions.some((r) => r.id === id);
+
+  // Set & Setting relics
+  const hasItem = (id: SetSettingId) => build.items.includes(id);
+  const hasBeginnersMind = hasItem('beginners_mind');
+  const hasLettingGo = hasItem('letting_go');
+  const hasHyperFixation = hasItem('hyper_fixation');
+  const hasDejaVu = hasItem('deja_vu');
+  const hasWhiteKnuckling = hasItem('white_knuckling');
+  const hasLucidCuriosity = hasItem('lucid_curiosity');
+  const hasTickingClock = hasItem('ticking_clock');
+  const hasBoxFan = hasItem('box_fan');
+  const hasBedroomTapestry = hasItem('bedroom_tapestry');
+  const hasNightstandWater = hasItem('nightstand_water');
+  const hasIncenseSmoke = hasItem('incense_smoke');
+  const hasDimmerSwitch = hasItem('dimmer_switch');
+
+  const dimmerState: 'none' | 'dim' | 'bright' = !hasDimmerSwitch
+    ? 'none'
+    : build.chamberCounter % 2 === 0
+      ? 'dim'
+      : 'bright';
+
+  const emptyTotal = getTotalEmptyCompoundSlots(build);
+  const curiosityMult = hasLucidCuriosity ? activeReactions.length * 0.18 : 0;
+  const incensePsyMult = hasIncenseSmoke ? 1.3 : 1.0;
+
+  // Mantis & Machine Elf stackable Entity Blessings
+  const eb = build.entityBoons ?? {};
+  const mantisLensRank = eb.mantis_lens ?? 0;
+  const mantisScalpelRank = eb.mantis_scalpel ?? 0;
+  const mantisCalmRank = eb.mantis_calm ?? 0;
+  const elfOrigamiRank = eb.elf_origami ?? 0;
+  const elfGiggleRank = eb.elf_giggle ?? 0;
+  const elfHyperRank = eb.elf_hyper ?? 0;
+
+  // DMT seals & progressive meter unlock
+  const dmtSealedCount = getDmtSealedCount(build);
+  const thresholdCap = dmtSealedCount === 0 ? 33 : dmtSealedCount === 1 ? 66 : 100;
+  const egoDeathUnlocked = dmtSealedCount >= 2;
+  const fullDissolution = dmtSealedCount >= 3;
+
+  const slashDmt = slashOrg.dmtSeal;
+  const castDmt = castOrg.dmtSeal;
+  const dashDmt = dashOrg.dmtSeal;
+
+  const slashDmtTier = slashDmt ? getDmtTierForEmptySlots(slashDmt.emptySlots) : null;
+  const castDmtTier = castDmt ? getDmtTierForEmptySlots(castDmt.emptySlots) : null;
+  const dashDmtTier = dashDmt ? getDmtTierForEmptySlots(dashDmt.emptySlots) : null;
+
+  const slashResMult = slashDmt ? 1 + slashDmt.resonance * 0.2 : 1;
+  const castResMult = castDmt ? 1 + castDmt.resonance * 0.2 : 1;
+  const dashResMult = dashDmt ? 1 + dashDmt.resonance * 0.2 : 1;
+
+  const maxHp =
+    75 +
+    cortexRank * 15 +
+    (hasLucidCuriosity ? activeReactions.length * 12 : 0) +
+    mantisCalmRank * 25;
+
+  const moveSpeedMult = Number(
+    (
+      1.0 +
+      [0, 0.12, 0.22, 0.32][dStim] +
+      [0, 0, 0.1, 0.18][sStim] +
+      (hasR('dash_psy_stim') ? 0.14 : 0) +
+      (hasBeginnersMind ? emptyTotal * 0.03 : 0) +
+      (dimmerState === 'bright' ? 0.15 : 0)
+    ).toFixed(3)
+  );
+
+  const thresholdGainMult = Number(
+    (1.0 + tempoRank * 0.15 + sStim * 0.08 + dmtSealedCount * 0.08 + elfHyperRank * 0.3).toFixed(3)
+  );
   const thresholdDecayMult = Number((1.0 + tempoRank * 0.12).toFixed(3));
   const deathDefiance = secondThresholdRank;
 
-  // Rebalanced Ego Death: impactful clear & momentum reset, never a boss one-shot
   const egoDamage = Math.round(
-    (85 + [0, 25, 55, 90][egoSurge]) *
-      (1 + fractureRank * 0.2 + (hasCoherence ? 0.2 : 0))
+    (95 + dmtSealedCount * 28 + (fullDissolution ? 65 : 0)) *
+      (1 + fractureRank * 0.2 + curiosityMult + elfHyperRank * 0.25)
   );
-  const egoRadius = 330 + [0, 55, 105, 160][egoSurge];
-  const egoHeal = egoMendRank * 8 + [0, 14, 24, 36][calmReset];
-  const egoSlowDuration = [0, 2.2, 3.2, 4.2][calmReset];
-  const egoRefundPct = [0, 20, 35, 50][egoSurge];
+  const egoRadius = 340 + (fullDissolution ? 115 : dmtSealedCount >= 2 ? 40 : 0);
+  const egoHeal = egoMendRank * 8 + (fullDissolution ? 16 : 0);
+  const egoSlowDuration = fullDissolution ? 3.2 : dmtSealedCount >= 2 ? 1.8 : 0;
+  const egoRefundPct = fullDissolution ? 30 : 0;
 
+  // SLASH CORTEX
+  const slashDmtDmgBonus = slashDmtTier ? [0, 0.28, 0.52, 0.78, 1.08][slashDmtTier.tier] : 0;
   const slashDamageMult = Number(
     (
-      1.0 +
-      kineticRank * 0.12 +
-      [0, 0, 0.15, 0.3][blinkStep] +
-      (hasHandEye ? 0.15 : 0) +
-      (hasCoherence ? 0.2 : 0)
+      (1.0 +
+        kineticRank * 0.12 +
+        [0, 0, 0.16, 0.38][sPsy] * incensePsyMult +
+        [0, 0.16, 0.32, 0.56][sStim] +
+        (hasR('slash_psy_stim') ? 0.22 : 0) +
+        (hasR('slash_tri_mix') ? 0.28 : 0) +
+        (hasR('slash_overdose') ? 0.25 : 0) +
+        slashDmtDmgBonus +
+        curiosityMult) *
+      sPot *
+      slashResMult
     ).toFixed(3)
   );
-  const slashArcBonus = [0, 14, 25, 38][kineticSweep];
-  const slashThresholdBonus = [0, 3, 5, 8][kineticSweep];
-  const slashBreakthroughWave = blinkStep > 0;
-  const crossingCritMult = [1.0, 1.38, 1.68, 2.05][precisionCut];
+  const slashArcBonus =
+    [0, 24, 44, 68][sPsy] +
+    (hasR('slash_dis_stim') ? 24 : 0) +
+    (hasR('slash_tri_mix') ? 20 : 0) +
+    (slashDmtTier ? [0, 28, 46, 66, 88][slashDmtTier.tier] : 0);
+  const slashThresholdBonus = [0, 3, 5, 9][sStim];
+  const slashBreakthroughWave = sPsy > 0 || Boolean(slashDmt);
+  const slashWaveCount = sPsy >= 3 ? 2 : slashBreakthroughWave ? 1 : 0;
+  const slashDmtShards =
+    (slashDmtTier ? [0, 2, 3, 5, 7][slashDmtTier.tier] : 0) +
+    (hasR('slash_psy_stim') ? 2 : 0);
+  const slashFinisherRing = hasR('slash_psy_dis');
+  const slashHomingBolts = hasR('slash_tri_mix') ? 2 : 0;
 
-  const castBurstCount = crystalNova >= 3 ? 3 : crystalNova >= 2 ? 2 : 1;
+  // Unified crit multiplier starting at 1.35x so 1x Disso (+0.25 -> 1.60x) immediately scales!
+  const crossingCritMult = Number(
+    (
+      1.35 +
+      [0, 0.25, 0.5, 0.85][sDis] +
+      [0, 0, 0.15, 0.3][dDis] +
+      (hasR('slash_dis_stim') ? 0.3 : 0) +
+      (dimmerState === 'dim' ? 0.25 : 0)
+    ).toFixed(3)
+  );
+  const critChance = Math.min(
+    0.85,
+    Number(
+      (
+        0.08 +
+        sDis * 0.09 +
+        mantisLensRank * 0.16 +
+        (hasBeginnersMind ? emptyTotal * 0.06 : 0)
+      ).toFixed(3)
+    )
+  );
+
+  // CAST CORTEX
+  const castDmtDmgBonus = castDmtTier ? [0, 0.28, 0.52, 0.75, 0.95][castDmtTier.tier] : 0;
+  const castDmtDirectRays = castDmtTier ? [1, 1, 1, 2, 3][castDmtTier.tier] : 1;
+  const castBurstCount = [1, 2, 3, 4][cStim];
   const castDamageMult = Number(
     (
-      1.0 +
-      kineticRank * 0.12 +
-      (hasHandEye ? 0.15 : 0) +
-      (hasCoherence ? 0.2 : 0)
+      (1.0 +
+        kineticRank * 0.12 +
+        [0, 0.12, 0.24, 0.46][cStim] +
+        [0, 0, 0.22, 0.5][cDis] +
+        (hasR('cast_dis_stim') ? 0.38 : 0) +
+        (hasR('cast_tri_mix') ? 0.28 : 0) +
+        (hasR('cast_overdose') ? 0.25 : 0) +
+        elfOrigamiRank * 0.22 +
+        castDmtDmgBonus +
+        curiosityMult) *
+      cPot *
+      castResMult
     ).toFixed(3)
   );
   const castPierce =
-    (prismSplit > 1 ? prismSplit - 1 : 0) +
-    (crystalSiphon > 1 ? crystalSiphon - 1 : 0);
+    cDis +
+    (cPsy >= 2 ? cPsy - 1 : 0) +
+    (hasR('cast_psy_stim') ? 1 : 0) +
+    (hasR('cast_tri_mix') ? 1 : 0) +
+    (castDmtTier ? castDmtTier.tier : 0);
 
-  const mirrorExtraRays = prismSplit > 0 ? prismSplit - 1 : 0;
+  const maxCastCharges =
+    3 +
+    (hasR('cast_tri_mix') ? 1 : 0) +
+    (dimmerState === 'bright' ? 1 : 0) +
+    (elfOrigamiRank > 0 ? 1 : 0);
+
+  const crystalPrismRank = Math.min(
+    4,
+    (castDmtTier ? castDmtTier.tier : 0) +
+      (hasR('cast_psy_dis') ? 1 : 0) +
+      (hasR('cast_tri_mix') ? 1 : 0)
+  );
+  const crystalNovaRank = Math.min(3, cPsy);
+  const crystalSiphonRank = Math.min(3, cDis);
+
+  const mirrorExtraRays = crystalPrismRank > 0 ? crystalPrismRank - 1 : 0;
+  // Crystal-only resonance multiplier (inBullet.dmg already includes castDamageMult, avoiding quadratic double-dip!)
   const mirrorDamageMult = Number(
     (
       1.0 +
-      crystalTuneRank * 0.2 +
-      (hasVision ? 0.2 : 0) +
-      [0, 0.15, 0.4, 0.7][prismSplit]
+      crystalTuneRank * 0.18 +
+      [0, 0, 0.2, 0.42][cPsy] * incensePsyMult +
+      (hasR('cast_tri_mix') ? 0.18 : 0) +
+      (hasR('cast_overdose') ? 0.15 : 0)
     ).toFixed(3)
   );
-  const castFractalOrbs = crystalNova > 0;
+  const castFractalOrbs = cPsy > 0;
+  const castCascadeShards = hasR('cast_psy_stim');
+  const castHeavyStagger = hasR('cast_dis_stim');
 
-  const dashTrailDamage = [0, 20, 32, 46][blinkStep];
+  // DASH CORTEX
+  const dashTrailBase = [0, 24, 42, 64][dPsy];
+  const dashTrailDamage = Math.round(
+    dashTrailBase *
+      incensePsyMult *
+      (hasR('dash_psy_stim') ? 1.7 : 1.0) *
+      (hasR('dash_overdose') ? 1.25 : 1.0) *
+      dPot *
+      dashResMult
+  );
   const dashIFrameBonus = Number(
     (
-      reflexRank * 0.05 +
-      [0, 0, 0.08, 0.16][precisionCut] +
-      [0, 0, 0.08, 0.16][blinkStep]
+      reflexRank * 0.04 +
+      [0, 0.06, 0.12, 0.18][dDis] +
+      (dashDmtTier ? [0, 0.03, 0.06, 0.1, 0.14][dashDmtTier.tier] : 0)
     ).toFixed(3)
   );
+  // Floor at 0.56 (~0.30s min CD) so Dash cannot grant permanent invulnerability!
   const dashCooldownMult = Number(
-    Math.max(0.5, 1.0 - reflexRank * 0.1 - (hasAdrenal ? 0.15 : 0)).toFixed(3)
+    Math.max(
+      0.56,
+      1.0 -
+        reflexRank * 0.07 -
+        [0, 0.14, 0.24, 0.34][dStim] -
+        (hasR('dash_tri_mix') ? 0.16 : 0) -
+        (hasR('dash_overdose') ? 0.08 : 0) -
+        (dashDmtTier ? [0, 0.16, 0.24, 0.3, 0.36][dashDmtTier.tier] : 0)
+    ).toFixed(3)
   );
-  const dashPerfectSlowMo = precisionCut > 0;
-  const dashBlinkGap = blinkStep > 0;
-
-  const armorShredMult = Number((1.0 + aegisRank * 0.25).toFixed(3));
-  const staggerBonusMult = Number((1.35 + aegisRank * 0.15).toFixed(3));
-
-  const breakthroughShards = [0, 3, 5, 7][breakthroughShardsRank];
-  const waveClearHeal = recoveryRank * 6 + [0, 8, 14, 22][kineticSweep];
-
-  const syncDamageScale = Number([0, 0.2, 0.4, 0.62][breakthroughShardsRank].toFixed(3));
-  const traceDropMult = Number(
-    (1.0 + harvestRank * 0.2 + [0, 0.2, 0.4, 0.65][breakthroughShardsRank]).toFixed(3)
+  const dashPerfectSlowMo = dDis > 0 || Boolean(dashDmt);
+  const dashPerfectCastRefund = hasR('dash_dis_stim');
+  const dashBlinkGap = hasR('dash_dis_stim') || hasR('dash_tri_mix') || Boolean(dashDmt);
+  const dashOriginDecoyDamage = hasR('dash_psy_dis')
+    ? Math.round(45 * incensePsyMult * dPot)
+    : 0;
+  const dashArrivalNovaDamage = Math.round(
+    ((dashDmtTier ? [0, 45, 75, 110, 145][dashDmtTier.tier] : 0) +
+      (hasR('dash_tri_mix') ? 75 : 0)) *
+      dashResMult
   );
+
+  const armorShredMult = Number(
+    (
+      1.0 +
+      aegisRank * 0.25 +
+      [0, 0.25, 0.5, 0.8][sDis] +
+      mantisLensRank * 0.45 +
+      (hasR('slash_psy_dis') ? 0.45 : 0) +
+      (hasR('slash_tri_mix') ? 0.2 : 0) +
+      (slashDmtTier ? slashDmtTier.tier * 0.2 : 0)
+    ).toFixed(3)
+  );
+  const staggerBonusMult = Number(
+    (1.35 + aegisRank * 0.15 + (castHeavyStagger ? 0.3 : 0)).toFixed(3)
+  );
+
+  const breakthroughShards = dmtSealedCount >= 1 ? 2 + dmtSealedCount * 2 : 0;
+  const waveClearHeal = recoveryRank * 6;
+  const healMult = hasWhiteKnuckling ? 0.7 : 1.0;
+
+  const syncDamageScale = Number((0.1 + sStim * 0.08 + dmtSealedCount * 0.08).toFixed(3));
+  const traceDropMult = Number((1.0 + harvestRank * 0.2).toFixed(3));
+  const enemySpeedMult = dimmerState === 'dim' ? 0.84 : 1.0;
+
+  const mantisArmorHeal = mantisLensRank * 6;
+  const elfOrigamiBounces = elfOrigamiRank;
+  const elfCubeDamage = elfGiggleRank * 65;
+  const elfHyperDarts = elfHyperRank > 0 ? 4 + elfHyperRank * 2 : 0;
 
   const weapon = getWeaponById(meta?.selectedWeapon ?? 'blade');
 
@@ -822,6 +1569,10 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
     moveSpeedMult,
     thresholdGainMult,
     thresholdDecayMult,
+    thresholdCap,
+    dmtSealedCount,
+    egoDeathUnlocked,
+    fullDissolution,
     deathDefiance,
     egoDamage,
     egoRadius,
@@ -832,13 +1583,22 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
     slashArcBonus,
     slashThresholdBonus,
     slashBreakthroughWave,
+    slashWaveCount,
+    slashDmtShards,
+    slashFinisherRing,
+    slashHomingBolts,
     crossingCritMult,
+    critChance,
     castBurstCount,
+    castDmtDirectRays,
     castDamageMult,
     castPierce,
-    crystalPrismRank: prismSplit,
-    crystalNovaRank: crystalNova,
-    crystalSiphonRank: crystalSiphon,
+    maxCastCharges,
+    castCascadeShards,
+    castHeavyStagger,
+    crystalPrismRank,
+    crystalNovaRank,
+    crystalSiphonRank,
     mirrorExtraRays,
     mirrorDamageMult,
     castFractalOrbs,
@@ -846,13 +1606,34 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
     dashIFrameBonus,
     dashCooldownMult,
     dashPerfectSlowMo,
+    dashPerfectCastRefund,
     dashBlinkGap,
+    dashOriginDecoyDamage,
+    dashArrivalNovaDamage,
     armorShredMult,
     staggerBonusMult,
     breakthroughShards,
     waveClearHeal,
+    healMult,
     syncDamageScale,
     traceDropMult,
-    activeLinks,
+    enemySpeedMult,
+    hasLettingGo,
+    hasHyperFixation,
+    hasDejaVu,
+    hasWhiteKnuckling,
+    hasTickingClock,
+    hasBoxFan,
+    hasBedroomTapestry,
+    hasNightstandWater,
+    hasIncenseSmoke,
+    dimmerState,
+    mantisArmorHeal,
+    mantisScalpelRank,
+    mantisCalmRank,
+    elfOrigamiBounces,
+    elfCubeDamage,
+    elfHyperDarts,
+    activeReactions,
   };
 }

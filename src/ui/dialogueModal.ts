@@ -3,14 +3,17 @@ import { audio, VoiceKind } from '../audio/synth';
 import { getPortraitSvg } from './comicPortraits';
 
 const BOON_TITLES: Record<string, string> = {
-  kinetic_sweep: 'STEADY SWEEP',
-  crystal_siphon: 'CRYSTAL SIPHON',
-  calm_reset: 'CALM RESET',
-  precision_cut: 'CLEAN CUT',
-  prism_split: 'PRISM SPLIT',
-  ego_surge: 'SHOCKWAVE AMP',
-  blink_step: 'FOLD STEP',
+  psych_bloom: 'FRACTAL BLOOM',
   crystal_nova: 'CRYSTAL NOVA',
+  psych_resonance: 'EGO BLOOM',
+  disso_float: 'K-HOLE DRIFT',
+  crystal_siphon: 'GRAVITY WELL',
+  calm_reset: 'NUMB RESET',
+  stim_rush: 'DOPAMINE RUSH',
+  stim_barrage: 'RAPID BARRAGE',
+  stim_surge: 'ADRENAL WAVE',
+  dmt_fold: 'FOLD BLINK',
+  prism_split: 'PRISM SPLIT',
   breakthrough_shards: 'BREAKTHROUGH NOVA',
 };
 
