@@ -1066,7 +1066,7 @@ export interface EnemyRig3D {
   setArmor: (ratio: number) => void;
 }
 
-export function createEnemyRig3D(kind: EnemyKind, freq: Frequency): EnemyRig3D {
+export function createEnemyRig3D(kind: EnemyKind, freq: Frequency, isMiniboss = false): EnemyRig3D {
   const root = new THREE.Group();
   const isH = freq === 'hyperspace';
   const primary = isH ? 0xff2a9d : 0x00e5ff;
@@ -1848,6 +1848,101 @@ export function createEnemyRig3D(kind: EnemyKind, freq: Frequency): EnemyRig3D {
     });
   }
 
+  // MID-BOSS: THE CALIBRATOR — Floating Surgical Ocular Gyroscope!
+  if (isMiniboss) {
+    const calGroup = new THREE.Group();
+    calGroup.position.y = 32;
+    root.add(calGroup);
+
+    const chassisMat = createHadesMaterial({
+      baseColor: 0x162235,
+      shadowColor: 0x050910,
+      rimColor: 0x00f0ff,
+      rimStrength: 1.15,
+    });
+    const alabasterMat = createHadesMaterial({
+      baseColor: 0xf4f7fb,
+      shadowColor: 0x243449,
+      rimColor: 0xffd500,
+      rimStrength: 0.95,
+    });
+    const goldMat = createHadesMaterial({
+      baseColor: 0xffd500,
+      shadowColor: 0x5c3600,
+      rimColor: 0xffffff,
+      emissiveColor: 0xffc800,
+      emissiveStrength: 0.48,
+    });
+
+    // Faceted octahedral sensor core
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(26, 0), alabasterMat);
+    core.scale.set(1.0, 1.12, 0.9);
+    core.castShadow = true;
+    addInkOutline(core, 1.4);
+    calGroup.add(core);
+
+    // Front recessed optical iris + glowing lens pupil
+    const irisRing = new THREE.Mesh(new THREE.TorusGeometry(13.5, 2.8, 8, 24), chassisMat);
+    irisRing.position.set(0, 0, 21);
+    calGroup.add(irisRing);
+
+    const pupilMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(8.5, 16, 12), pupilMat);
+    pupil.scale.set(1, 1, 0.6);
+    pupil.position.set(0, 0, 20);
+    calGroup.add(pupil);
+
+    // Rear precision stabilizer cone
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(12, 24, 6), chassisMat);
+    tail.rotation.x = -Math.PI / 2;
+    tail.position.set(0, 0, -28);
+    addInkOutline(tail, 1.0);
+    calGroup.add(tail);
+
+    // 3 orthogonal spinning gimbal rings
+    const gRing1 = new THREE.Mesh(new THREE.TorusGeometry(42, 2.4, 8, 28), goldMat);
+    const gRing2 = new THREE.Mesh(new THREE.TorusGeometry(52, 1.9, 8, 32), chassisMat);
+    gRing2.rotation.y = Math.PI * 0.5;
+    const gRing3 = new THREE.Mesh(
+      new THREE.TorusGeometry(62, 1.4, 6, 8),
+      new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.9 })
+    );
+    calGroup.add(gRing1, gRing2, gRing3);
+
+    // 4 diagonal surgical laser-emitter pylons that flare outward on telegraph
+    const pylons: THREE.Group[] = [];
+    const emitterMat = new THREE.MeshBasicMaterial({ color: 0xff2a55 });
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI * 0.25 + i * Math.PI * 0.5;
+      const py = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.2, 24, 6), chassisMat);
+      body.rotation.z = Math.PI / 2;
+      addInkOutline(body, 0.7);
+      const tip = new THREE.Mesh(new THREE.OctahedronGeometry(4.4, 0), emitterMat);
+      tip.position.set(14, 0, 0);
+      py.add(body, tip);
+      py.rotation.z = a;
+      py.position.set(Math.cos(a) * 44, Math.sin(a) * 44, 6);
+      calGroup.add(py);
+      pylons.push(py);
+    }
+
+    return wrapRig((time, _dt, _spd, telegraph) => {
+      calGroup.position.y = 48 + Math.sin(time * 2.8) * 6;
+      const spinBoost = 1 + telegraph * 3.2;
+      gRing1.rotation.set(time * 0.85 * spinBoost, time * 0.5 * spinBoost, 0);
+      gRing2.rotation.set(-time * 0.65 * spinBoost, Math.PI * 0.5 + time * 0.9 * spinBoost, time * 0.4);
+      gRing3.rotation.z = -time * 1.15 * spinBoost;
+      pupilMat.color.setHex(telegraph > 0.35 ? 0xffd500 : 0x00f0ff);
+      const flare = 44 + telegraph * 16 + Math.sin(time * 4) * 3;
+      for (let i = 0; i < pylons.length; i++) {
+        const a = Math.PI * 0.25 + i * Math.PI * 0.5 + time * 0.35 * spinBoost;
+        pylons[i].rotation.z = a;
+        pylons[i].position.set(Math.cos(a) * flare, Math.sin(a) * flare, 6 + telegraph * 6);
+      }
+    });
+  }
+
   // BOSS: THE DEFAULT MODE — Colossal 3D Floating Temple-Mask Titan!
   const bossGroup = new THREE.Group();
   bossGroup.position.y = 26;
@@ -2347,5 +2442,186 @@ export function createFloorCircuitRune3D(freq: Frequency): THREE.Group {
     g.add(pad);
   }
 
+  return g;
+}
+
+/**
+ * Procedural 512x512 Grayscale Bump Texture matching the 4x4 flagstone floor layout
+ * (dark recessed mortar channels, raised chamfered slabs, corner rivet dimples, subtle grain).
+ */
+export function createFloorBumpTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  // Recessed mortar channels
+  ctx.fillStyle = '#202020';
+  ctx.fillRect(0, 0, size, size);
+
+  const cols = 4;
+  const step = size / cols;
+  for (let gx = 0; gx < cols; gx++) {
+    for (let gy = 0; gy < cols; gy++) {
+      const tx = gx * step + 3;
+      const ty = gy * step + 3;
+      const tw = step - 6;
+      const th = step - 6;
+
+      // Outer bevel ramp
+      ctx.fillStyle = '#909090';
+      ctx.fillRect(tx, ty, tw, th);
+
+      // Raised slab face
+      ctx.fillStyle = '#e0e0e0';
+      ctx.fillRect(tx + 4, ty + 4, tw - 8, th - 8);
+
+      // Subtle inner chamfer groove
+      ctx.strokeStyle = '#b4b4b4';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(tx + 8, ty + 8, tw - 16, th - 16);
+
+      // Corner rivet depressions
+      const rOff = 10;
+      const rivets: Array<[number, number]> = [
+        [tx + rOff, ty + rOff],
+        [tx + tw - rOff, ty + rOff],
+        [tx + rOff, ty + th - rOff],
+        [tx + tw - rOff, ty + th - rOff],
+      ];
+      for (const [rx, ry] of rivets) {
+        ctx.fillStyle = '#383838';
+        ctx.beginPath();
+        ctx.arc(rx, ry, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#d4d4d4';
+        ctx.beginPath();
+        ctx.arc(rx, ry, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Fine mineral grain speckle
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  for (let i = 0; i < 420; i++) {
+    const px = ((i * 73.1) % 1) * size;
+    const py = ((i * 197.7) % 1) * size;
+    ctx.fillRect(px, py, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Decorative framing Geometric Gateway Arch positioned on outer arena edges.
+ */
+export function createResonantArchway3D(freq: Frequency): THREE.Group {
+  const g = new THREE.Group();
+  const isH = freq === 'hyperspace';
+  const stoneMat = createHadesMaterial({
+    baseColor: isH ? 0x3b1361 : 0x263c54,
+    shadowColor: isH ? 0x0e031c : 0x08111c,
+    rimColor: isH ? 0xffd24c : 0x00e5ff,
+    rimStrength: 0.72,
+  });
+  const trimMat = new THREE.MeshBasicMaterial({
+    color: isH ? 0xffd24c : 0x00f0ff,
+  });
+
+  const leftCol = new THREE.Mesh(new THREE.BoxGeometry(16, 118, 16), stoneMat);
+  leftCol.position.set(-46, 59, 0);
+  leftCol.rotation.z = -0.06;
+  leftCol.castShadow = true;
+  addInkOutline(leftCol, 1.15);
+
+  const rightCol = new THREE.Mesh(new THREE.BoxGeometry(16, 118, 16), stoneMat);
+  rightCol.position.set(46, 59, 0);
+  rightCol.rotation.z = 0.06;
+  rightCol.castShadow = true;
+  addInkOutline(rightCol, 1.15);
+
+  const lintelLow = new THREE.Mesh(new THREE.BoxGeometry(118, 14, 20), stoneMat);
+  lintelLow.position.set(0, 118, 0);
+  addInkOutline(lintelLow, 1.15);
+
+  const lintelCap = new THREE.Mesh(new THREE.BoxGeometry(84, 10, 18), stoneMat);
+  lintelCap.position.set(0, 130, 0);
+  addInkOutline(lintelCap, 1.0);
+
+  const stripTop = new THREE.Mesh(new THREE.BoxGeometry(72, 3, 22), trimMat);
+  stripTop.position.set(0, 118, 0);
+
+  const stripL = new THREE.Mesh(new THREE.BoxGeometry(3, 86, 18), trimMat);
+  stripL.position.set(-37, 56, 0);
+  stripL.rotation.z = -0.06;
+
+  const stripR = new THREE.Mesh(new THREE.BoxGeometry(3, 86, 18), trimMat);
+  stripR.position.set(37, 56, 0);
+  stripR.rotation.z = 0.06;
+
+  const crest = new THREE.Mesh(
+    new THREE.OctahedronGeometry(9, 0),
+    new THREE.MeshBasicMaterial({ color: isH ? 0xff2a9d : 0xc6ff00 })
+  );
+  crest.position.set(0, 146, 0);
+  crest.userData.isArchCrest = true;
+  addInkOutline(crest, 0.8);
+
+  g.add(leftCol, rightCol, lintelLow, lintelCap, stripTop, stripL, stripR, crest);
+  return g;
+}
+
+/**
+ * Interactive destructible Resonant Canister (volatile amber/crimson blast or cryo cyan stasis).
+ */
+export function createResonantCanister3D(kind: 'volatile' | 'cryo'): THREE.Group {
+  const g = new THREE.Group();
+  const isVolatile = kind === 'volatile';
+  const coreCol = isVolatile ? 0xff7b2c : 0x00f0ff;
+  const bandCol = isVolatile ? 0xffd500 : 0xa8ff3e;
+
+  const metalMat = createHadesMaterial({
+    baseColor: 0x1e2a3a,
+    shadowColor: 0x070a10,
+    rimColor: coreCol,
+    rimStrength: 0.78,
+  });
+
+  const baseCap = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 8, 8), metalMat);
+  baseCap.position.y = 4;
+  baseCap.castShadow = true;
+  addInkOutline(baseCap, 1.0);
+
+  const coreMat = new THREE.MeshBasicMaterial({ color: coreCol });
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(12, 12, 34, 8), coreMat);
+  core.position.y = 24;
+  core.userData.isCanisterCore = true;
+  addInkOutline(core, 1.0);
+
+  const band = new THREE.Mesh(
+    new THREE.TorusGeometry(14.5, 1.8, 6, 12),
+    new THREE.MeshBasicMaterial({ color: bandCol })
+  );
+  band.rotation.x = Math.PI / 2;
+  band.position.y = 24;
+
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(13, 16, 9, 8), metalMat);
+  topCap.position.y = 44;
+  addInkOutline(topCap, 1.0);
+
+  const capGlow = new THREE.Mesh(
+    new THREE.OctahedronGeometry(5, 0),
+    new THREE.MeshBasicMaterial({ color: bandCol })
+  );
+  capGlow.position.y = 54;
+  capGlow.userData.isCanisterCrest = true;
+
+  g.add(baseCap, core, band, topCap, capGlow);
   return g;
 }

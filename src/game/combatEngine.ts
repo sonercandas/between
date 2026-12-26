@@ -1,5 +1,6 @@
 import { audio } from '../audio/synth';
 import { CombatModifiers, WeaponId, getWeaponById } from '../data/roguelikeProgression';
+import { hapticPulse } from '../utils/haptics';
 import {
   EnemyKind,
   GraphicRenderer,
@@ -23,6 +24,7 @@ import {
 } from './graphicRenderer';
 import {
   Frequency,
+  ResonantCanister,
   StageLayout,
   findNearestSolidPoint,
   generateStage,
@@ -73,6 +75,7 @@ export interface HudState {
   clockBeatWindow: boolean;
   lettingGoReady: boolean;
   dimmerState: 'none' | 'dim' | 'bright';
+  vaultTimeLeft: number | null;
 }
 
 export interface CombatCallbacks {
@@ -265,6 +268,10 @@ export class CombatEngine {
     dmg: number;
     color: string;
   }> = [];
+  private vaultTimer: number | null = null;
+  private vaultBonusClaimed = false;
+  private actionFlash: { x: number; y: number; color: string; strength: number } | null = null;
+  private sandboxCanisterRespawns: Array<{ id: string; timer: number }> = [];
   private decals: RenderFloorDecal[] = [];
   private particles: RenderParticle[] = [];
   private callouts: RenderCallout[] = [];
@@ -441,9 +448,38 @@ export class CombatEngine {
     this.rewardRelic = null;
     this.exitPortals = [];
     this.portalTriggered = false;
+    this.vaultTimer = null;
+    this.vaultBonusClaimed = false;
+    this.actionFlash = null;
+    this.sandboxCanisterRespawns = [];
 
     const cx = this.stage.worldW * 0.5;
     const cy = this.stage.worldH * 0.5;
+    // Place 2 interactive test canisters (volatile + cryo) in Neuro-Lab!
+    this.stage.canisters = [
+      {
+        id: 'sandbox_can_vol',
+        x: cx - 220,
+        y: cy - 170,
+        r: 20,
+        hp: 1,
+        maxHp: 1,
+        fuseTimer: 0,
+        detonated: false,
+        kind: 'volatile',
+      },
+      {
+        id: 'sandbox_can_cryo',
+        x: cx + 150,
+        y: cy - 190,
+        r: 20,
+        hp: 1,
+        maxHp: 1,
+        fuseTimer: 0,
+        detonated: false,
+        kind: 'cryo',
+      },
+    ];
     this.player.x = cx - 180;
     this.player.y = cy + 60;
     this.player.hp = mods.maxHp;
@@ -740,15 +776,21 @@ export class CombatEngine {
     waves: number,
     mods: CombatModifiers,
     loopIndex = 1,
-    bonusElites = 0
+    bonusElites = 0,
+    isVault = false
   ): void {
     this.mods = mods;
     this.loopIndex = Math.max(1, loopIndex);
+    audio.setLoopTier(this.loopIndex);
     this.bonusElitesChamber = Math.max(0, bonusElites);
     this.singingCubes = [];
     this.bossPatternIdx = 0;
     this.bossSpiralOffset = 0;
     this.bossLaserSeqs = [];
+    this.vaultTimer = isVault && mode === 'combat' ? 35 : null;
+    this.vaultBonusClaimed = false;
+    this.actionFlash = null;
+    this.sandboxCanisterRespawns = [];
     this.maxCastCharges = mods.maxCastCharges;
     this.stillTimer = 0;
     this.lettingGoShield = false;
@@ -868,6 +910,100 @@ export class CombatEngine {
     };
   }
 
+  public setQualityMode(mode: 'high' | 'perf'): void {
+    this.renderer.setQualityMode(mode);
+  }
+
+  public getDeathDefianceLeft(): number {
+    return this.deathDefianceLeft;
+  }
+
+  public restorePlayerVitals(hp: number, deathDefianceLeft: number): void {
+    if (!this.player) return;
+    this.player.hp = Math.max(1, Math.min(this.player.maxHp, Math.round(hp)));
+    this.deathDefianceLeft = Math.max(0, Math.floor(deathDefianceLeft));
+    this.emitHud();
+  }
+
+  public debugDetonateCanister(): boolean {
+    const can = this.stage?.canisters?.find((c) => !c.detonated);
+    if (!can) return false;
+    this.triggerCanister(can);
+    return true;
+  }
+
+  private triggerFlash(x: number, y: number, color: string, strength = 1.0): void {
+    this.actionFlash = { x, y, color, strength };
+  }
+
+  private triggerCanister(can: ResonantCanister): void {
+    if (can.detonated) return;
+    can.detonated = true;
+    can.fuseTimer = 0;
+    const isVolatile = can.kind === 'volatile';
+    const blastR = isVolatile ? 185 : 195;
+    const loopScale = 1 + (this.loopIndex - 1) * 0.25;
+    const baseDmg = (isVolatile ? 135 : 85) * loopScale;
+    const color = isVolatile ? '#ff7b2c' : '#00f0ff';
+
+    audio.sfxCanisterBoom(can.kind);
+    hapticPulse('canister');
+    this.hitStop = Math.max(this.hitStop, 0.045);
+    this.shakeMag = Math.max(this.shakeMag, 12);
+    this.triggerFlash(can.x, can.y, color, 1.4);
+    this.addDecal(can.x, can.y, isVolatile ? 62 : 58, 'scorch');
+    this.particles.push({
+      x: can.x,
+      y: can.y,
+      vx: 0,
+      vy: 0,
+      r: blastR,
+      color,
+      life: 0.42,
+      maxLife: 0.42,
+      shape: 'ring',
+    });
+    this.spawnParticles(can.x, can.y, isVolatile ? '#ffd500' : '#a8ff3e', 20, 'spark');
+    this.spawnParticles(can.x, can.y, color, 14, 'splat');
+
+    for (const e of this.enemies) {
+      if (Math.hypot(e.x - can.x, e.y - can.y) <= blastR + e.r) {
+        if (isVolatile && e.armor > 0) {
+          e.armor = Math.max(0, e.armor - 95 * loopScale);
+        } else if (!isVolatile) {
+          e.slowTimer = Math.max(e.slowTimer, 3.5);
+        }
+        this.damageEnemy(e, baseDmg, true, true, isVolatile);
+      }
+    }
+    if (isVolatile) {
+      this.addThreshold(6);
+    }
+    this.spawnCallout(
+      isVolatile ? 'CHAIN BLAST!!' : 'STASIS RUPTURE!!',
+      can.x,
+      can.y - 38,
+      color,
+      '#0b0b10',
+      '#ffffff',
+      0.98
+    );
+
+    // Chain-detonate nearby canisters with brief thrilling wobble fuse!
+    for (const other of this.stage.canisters ?? []) {
+      if (!other.detonated && other.fuseTimer <= 0) {
+        if (Math.hypot(other.x - can.x, other.y - can.y) <= blastR + 24) {
+          other.fuseTimer = 0.16;
+        }
+      }
+    }
+
+    // Auto-respawn test canisters inside Neuro-Lab sandbox
+    if (this.chamberMode === 'sandbox') {
+      this.sandboxCanisterRespawns.push({ id: can.id, timer: 4.0 });
+    }
+  }
+
   public triggerSlash(): void {
     if (this.paused || !this.player || this.player.fallingTimer > 0) return;
     if (this.slashCooldown > 0) return;
@@ -941,6 +1077,7 @@ export class CombatEngine {
 
     if (isFinisher) {
       this.shakeMag = Math.max(this.shakeMag, weapon.id === 'scythe' ? 11 : 7.5);
+      this.triggerFlash(sx, sy, '#ffd500', 0.9);
       this.addDecal(sx, sy, weapon.id === 'scythe' ? 54 : 38, 'scorch');
       this.spawnParticles(sx, sy, '#ffd500', weapon.id === 'scythe' ? 16 : 12, 'spark');
 
@@ -1211,6 +1348,7 @@ export class CombatEngine {
     // Bright muzzle flash + short instant tracer flash streak!
     const mx = p.x + Math.cos(aim) * 26;
     const my = p.y + Math.sin(aim) * 26;
+    this.triggerFlash(mx, my, '#ffd54f', 0.85);
     this.spawnParticles(mx, my, '#ffffff', 5, 'spark');
     this.spawnParticles(mx, my, '#ffd54f', 6, 'spark');
     this.beams.push({
@@ -1298,6 +1436,7 @@ export class CombatEngine {
     this.player.vy = (dy / len) * spd;
 
     audio.sfxDash();
+    hapticPulse('dash');
     this.spawnParticles(
       originX,
       originY,
@@ -1455,6 +1594,8 @@ export class CombatEngine {
     p.invulnTimer = Math.max(p.invulnTimer, 0.75);
 
     audio.sfxEgoDeath();
+    hapticPulse('ego');
+    this.triggerFlash(p.x, p.y, '#ff168a', 1.6);
 
     this.spawnCallout(
       this.mods.fullDissolution ? 'FULL DISSOLUTION!!' : 'EGO DEATH!!',
@@ -1509,6 +1650,13 @@ export class CombatEngine {
       }
       if (this.mods.egoSlowDuration > 0 && e.hp > 0) {
         e.slowTimer = Math.max(e.slowTimer, this.mods.egoSlowDuration);
+      }
+    }
+
+    // Detonate any Resonant Canisters caught in Ego Death shockwave!
+    for (const can of this.stage.canisters) {
+      if (!can.detonated && Math.hypot(can.x - p.x, can.y - p.y) <= radius + can.r) {
+        this.triggerCanister(can);
       }
     }
 
@@ -1899,6 +2047,7 @@ export class CombatEngine {
       laserTimer: 0,
       laserAngle: 0,
       bossStage: kind === 'boss' ? 1 : undefined,
+      isMiniboss: kind === 'boss' && this.chamberMode === 'miniboss',
     });
     this.spawnParticles(solidPt.x, solidPt.y, isElite ? '#ffd500' : kind === 'boss' ? '#ffd500' : '#00f0ff', 10, 'spark');
   }
@@ -1991,11 +2140,47 @@ export class CombatEngine {
     if (this.slowMoTimer > 0) {
       this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
     }
+    if (this.actionFlash) {
+      this.actionFlash.strength -= rawDt * 4.5;
+      if (this.actionFlash.strength <= 0) {
+        this.actionFlash = null;
+      }
+    }
     const slowScale = this.slowMoTimer > 0 ? 0.32 : 1.0;
     audio.setSlowMo(this.slowMoTimer > 0 ? 0.75 : 0);
 
     const dt = rawDt * slowScale;
     this.time += dt;
+
+    // Timed Surge Vault countdown (stops once chamber is cleared!)
+    if (this.vaultTimer !== null && this.initialWaveQueued && !this.chamberClearedFlag) {
+      this.vaultTimer = Math.max(0, this.vaultTimer - rawDt);
+    }
+
+    // Resonant Canister fuse chain-reactions
+    for (const can of this.stage.canisters) {
+      if (!can.detonated && can.fuseTimer > 0) {
+        can.fuseTimer -= rawDt;
+        if (can.fuseTimer <= 0) {
+          this.triggerCanister(can);
+        }
+      }
+    }
+
+    // Sandbox test canister respawns
+    for (let i = this.sandboxCanisterRespawns.length - 1; i >= 0; i--) {
+      const resp = this.sandboxCanisterRespawns[i];
+      resp.timer -= rawDt;
+      if (resp.timer <= 0) {
+        const can = this.stage.canisters.find((c) => c.id === resp.id);
+        if (can) {
+          can.detonated = false;
+          can.fuseTimer = 0;
+          this.spawnParticles(can.x, can.y, can.kind === 'cryo' ? '#00e5ff' : '#ff6b2b', 10, 'spark');
+        }
+        this.sandboxCanisterRespawns.splice(i, 1);
+      }
+    }
 
     // Phase transition flash animation
     if (this.flipAnim > 0) {
@@ -2129,6 +2314,24 @@ export class CombatEngine {
         const clearBonus =
           this.chamberMode === 'boss' ? 60 : this.chamberMode === 'miniboss' ? 35 : 16;
         this.tracesEarnedChamber += Math.round(clearBonus * this.mods.traceDropMult * loopTraceMult);
+
+        if (this.vaultTimer !== null && this.vaultTimer > 0 && !this.vaultBonusClaimed) {
+          this.vaultBonusClaimed = true;
+          const vaultBonus = Math.round(85 * this.mods.traceDropMult * loopTraceMult);
+          this.tracesEarnedChamber += vaultBonus;
+          this.healPlayer(20);
+          audio.sfxParry();
+          hapticPulse('ego');
+          this.spawnCallout(
+            `VAULT CRACKED!! +${vaultBonus}◈`,
+            this.player.x,
+            this.player.y - 110,
+            '#ffd500',
+            '#0b0b10',
+            '#ffffff',
+            1.08
+          );
+        }
 
         // Shatter all leftover enemy bullets, hazards & lasers into celebration sparks!
         for (let i = this.bullets.length - 1; i >= 0; i--) {
@@ -2418,6 +2621,11 @@ export class CombatEngine {
               this.damageEnemy(e, this.mods.dashArrivalNovaDamage * this.getDamageScale(), true, true);
             }
           }
+          for (const can of this.stage.canisters) {
+            if (!can.detonated && Math.hypot(can.x - p.x, can.y - p.y) <= novaR + can.r) {
+              this.triggerCanister(can);
+            }
+          }
           this.spawnCallout('BLINK NOVA!!', p.x, p.y - 42, '#ffd54f', '#0b0b10', '#ffffff', 0.92);
         }
       }
@@ -2607,11 +2815,19 @@ export class CombatEngine {
           b.dmg = (weapon.id === 'blade' ? 62 : 48) * this.getDamageScale();
           b.life = 1.4;
           audio.sfxParry();
+          hapticPulse('parry');
           this.bumpSync(0.45);
           this.addThreshold(8.5);
           this.hitStop = 0.04;
           this.spawnCallout('DEFLECT!! +9%', b.x, b.y - 18, '#c6ff00', '#0b0b10', '#ffffff', 0.96);
           this.spawnParticles(b.x, b.y, '#c6ff00', 12, 'spark');
+        }
+      }
+
+      // Trigger Resonant Canisters hit by exact weapon shape!
+      for (const can of this.stage.canisters) {
+        if (!can.detonated && testShapeHit(can.x, can.y, can.r + 8).hit) {
+          this.triggerCanister(can);
         }
       }
 
@@ -3154,6 +3370,8 @@ export class CombatEngine {
       if (newStage !== boss.bossStage) {
         boss.bossStage = newStage;
         boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+        audio.sfxBossPhase();
+        hapticPulse('bossPhase');
         this.spawnCallout(
           `CALIBRATOR · PHASE ${newStage}`,
           boss.x,
@@ -3232,6 +3450,8 @@ export class CombatEngine {
     if (newStage !== boss.bossStage) {
       boss.bossStage = newStage;
       boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+      audio.sfxBossPhase();
+      hapticPulse('bossPhase');
       this.spawnCallout(
         `DEFAULT MODE · PHASE ${newStage}`,
         boss.x,
@@ -3530,6 +3750,24 @@ export class CombatEngine {
           }
         }
         if (splitTriggered) {
+          this.bullets.splice(i, 1);
+          continue;
+        }
+
+        // 1b. Resonant Canister hit (detonates volatile/cryo chain-reaction!)
+        let canisterRemoved = false;
+        for (const can of this.stage.canisters) {
+          if (!can.detonated && Math.hypot(b.x - can.x, b.y - can.y) <= b.r + can.r + 6) {
+            this.triggerCanister(can);
+            if ((b.pierceLeft ?? 0) > 0) {
+              b.pierceLeft!--;
+            } else {
+              canisterRemoved = true;
+              break;
+            }
+          }
+        }
+        if (canisterRemoved) {
           this.bullets.splice(i, 1);
           continue;
         }
@@ -3895,6 +4133,9 @@ export class CombatEngine {
     this.spawnParticles(e.x, e.y, splatColor, isCrit ? 12 : 7, 'splat');
 
     if (isCrit || isFinisher || e.isDummy) {
+      if (isCrit || isFinisher) {
+        hapticPulse('crit');
+      }
       this.spawnCallout(
         isFinisher
           ? `${Math.round(finalDmg)} CLEAVE!!`
@@ -4003,6 +4244,7 @@ export class CombatEngine {
     this.shakeMag = Math.max(this.shakeMag, 10);
     this.syncMult = Math.max(1.0, +(this.syncMult * 0.72).toFixed(2));
     audio.sfxHurt();
+    hapticPulse('hurt');
     this.spawnParticles(p.x, p.y, '#ff168a', 12, 'splat');
 
     // Setting Relic (Glass of Water): once per chamber below 30% HP, calm slow-mo splash + heal 18 HP!
@@ -4242,6 +4484,7 @@ export class CombatEngine {
       clockBeatWindow: this.isClockBeatWindow(),
       lettingGoReady: this.lettingGoShield,
       dimmerState: this.mods.dimmerState,
+      vaultTimeLeft: this.vaultTimer !== null && !this.chamberClearedFlag ? this.vaultTimer : null,
     });
   }
 
@@ -4332,6 +4575,7 @@ export class CombatEngine {
       shakeX: this.shakeX,
       shakeY: this.shakeY,
       slowMo: this.slowMoTimer > 0 ? Math.min(1, this.slowMoTimer * 2.5) : 0,
+      actionFlash: this.actionFlash,
       syncMult: this.syncMult,
       player: this.player,
       enemies: this.enemies,

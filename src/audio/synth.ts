@@ -123,6 +123,11 @@ export class AudioEngine {
   private intensity = 0.2;
   private musicMode: MusicMode = 'title';
   private frequency: FrequencyMode = 'lucid';
+  private loopTier = 1;
+
+  public setLoopTier(loop: number): void {
+    this.loopTier = Math.max(1, Math.floor(loop));
+  }
 
   // DMT Carrier Wave state (rising crystalline hum from 38% -> 75%, snaps out on Breakthrough!)
   private carrierOscA: OscillatorNode | null = null;
@@ -658,6 +663,14 @@ export class AudioEngine {
         const vel = barStep % 4 === 2 ? 0.5 : barStep % 2 === 0 ? 0.34 : 0.22;
         this.triggerHiHat(time, vel, open);
       }
+      // Turnaround percussion fills at the end of Bar 3 & Bar 7
+      if (barIdx % 4 === 3 && barStep >= 12) {
+        const fillVel = 0.28 + (barStep - 12) * 0.1;
+        this.triggerGatedSnare(time, fillVel * 0.65);
+        if (this.loopTier >= 2 && barStep === 14) {
+          this.triggerHiHat(time, 0.55, true);
+        }
+      }
     }
 
     // 3. Round warm sub-bass anchoring the chords
@@ -684,6 +697,11 @@ export class AudioEngine {
           (barStep === 6 || barStep === 14) && (isPhraseB || this.intensity > 0.65) ? 2.0 : 1.0;
         const freq = bar.arp[noteIdx] * octLift * pitchShift;
         this.triggerArpNote(freq, time, 0.26);
+      }
+      // Loop II+ evolving counter-arp shimmer on off-beats
+      if (this.loopTier >= 2 && (barStep === 3 || barStep === 11)) {
+        const sparkIdx = (barIdx + (barStep === 3 ? 2 : 5)) % bar.arp.length;
+        this.triggerGlassBell(bar.arp[sparkIdx] * 2 * pitchShift, time, 0.65);
       }
       // Subtle high crystalline bell sparkle on Phrase B downbeats
       if (isPhraseB && barStep === 0 && barIdx % 2 === 0) {
@@ -2089,6 +2107,27 @@ export class AudioEngine {
     this.voiceTone(587.33, 0.48, 'triangle', 0.18, 880, 0.7, 0.03, 0.35);
     this.voiceTone(1174.66, 0.55, 'sine', 0.12, 440, 0.8, 0.07, 0);
     this.voiceNoise(0.45, 'bandpass', 2400, 160, 2.2, 0.22, 0.5, 0, 0);
+  }
+
+  public sfxCanisterBoom(kind: 'volatile' | 'cryo' = 'volatile'): void {
+    if (this.muted || !this.ctx) return;
+    if (kind === 'cryo') {
+      this.voiceTone(185, 0.42, 'sine', 0.28, 48, 0.45, 0, 0);
+      this.voiceTone(1320, 0.34, 'triangle', 0.16, 420, 0.65, 0.01, -0.25);
+      this.voiceTone(1760, 0.28, 'sine', 0.12, 980, 0.72, 0.03, 0.25);
+      this.voiceNoise(0.28, 'highpass', 1800, 620, 1.8, 0.16, 0.45, 0, 0);
+    } else {
+      this.voiceTone(124, 0.46, 'sine', 0.34, 32, 0.42, 0, 0);
+      this.voiceTone(240, 0.3, 'sawtooth', 0.16, 56, 0.48, 0.01, 0);
+      this.voiceNoise(0.36, 'lowpass', 1650, 140, 1.2, 0.24, 0.42, 0, 0);
+    }
+  }
+
+  public sfxBossPhase(): void {
+    if (this.muted || !this.ctx) return;
+    this.voiceTone(73.42, 0.9, 'sawtooth', 0.18, 65.41, 0.7, 0, -0.2);
+    this.voiceTone(146.83, 0.85, 'triangle', 0.18, 130.81, 0.7, 0.03, 0.2);
+    this.voiceTone(587.33, 0.6, 'sine', 0.12, 880, 0.8, 0.08, 0);
   }
 }
 

@@ -41,6 +41,7 @@ export interface NeuroLabCallbacks {
   onFlipDimmer: () => void;
   onResetDps: () => void;
   onExit: () => void;
+  onOpenCodex?: () => void;
 }
 
 function esc(s: string): string {
@@ -222,6 +223,7 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
       <div class="nlab-head">
         <span class="nlab-title">⚗ NEURO-LAB SANDBOX</span>
         <div class="nlab-head-btns">
+          <button type="button" class="nlab-mini-btn" data-action="codex" style="background:#00e5ff;color:#0b0b10;">CODEX</button>
           <button type="button" class="nlab-mini-btn" data-action="collapse">HIDE (TAB)</button>
           <button type="button" class="nlab-mini-btn danger" data-action="exit">EXIT</button>
         </div>
@@ -392,6 +394,9 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
           audio.sfxUi(false);
           callbacks.onBuildChanged(buildRef);
           render();
+        } else if (action === 'codex') {
+          audio.sfxUi(true);
+          callbacks.onOpenCodex?.();
         }
       });
     });

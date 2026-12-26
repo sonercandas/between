@@ -17,6 +17,7 @@ import {
   HeroWeaponKind,
   addInkOutline,
   createEnemyRig3D,
+  createFloorBumpTexture,
   createFloorCircuitRune3D,
   createHadesMaterial,
   createHeroRig3D,
@@ -24,6 +25,8 @@ import {
   createObservationBooth3D,
   createPaintedFloorTexture,
   createPrismObelisk3D,
+  createResonantArchway3D,
+  createResonantCanister3D,
   createSpecimenColumn3D,
   setGroupHitFlash,
 } from './models3d';
@@ -74,6 +77,7 @@ export interface RenderEnemy {
   telegraphAngle: number;
   phase: number;
   bossStage?: number;
+  isMiniboss?: boolean;
 }
 
 export interface RenderFallingUnit {
@@ -255,6 +259,7 @@ export interface RenderSnapshot {
   lettingGoReady?: boolean;
   boxFanActive?: boolean;
   fixationEnemyId?: number;
+  actionFlash?: { x: number; y: number; color: string; strength: number } | null;
 }
 
 interface BridgeVisual {
@@ -374,9 +379,11 @@ export class GraphicRenderer {
   // Textures & Environment Groups
   private lucidTex!: THREE.CanvasTexture;
   private hyperTex!: THREE.CanvasTexture;
+  private floorBumpTex!: THREE.CanvasTexture;
   private sharedTextures = new Set<THREE.Texture>();
   private lastBackdropW = 2200;
   private lastBackdropH = 1350;
+  private qualityMode: 'high' | 'perf' = 'high';
   private stageGroup = new THREE.Group();
   private abyssGroup = new THREE.Group();
   private dynamicGroup = new THREE.Group();
@@ -391,6 +398,7 @@ export class GraphicRenderer {
   private mirrors: MirrorVisual[] = [];
   private zones: ZoneVisual[] = [];
   private propPairs: Array<{ lucidObj: THREE.Group; hyperObj: THREE.Group }> = [];
+  private canisterVisuals: Array<{ id: string; kind: 'volatile' | 'cryo'; obj: THREE.Group }> = [];
   private abyssMonoliths: THREE.Mesh[] = [];
   private observationBooths: THREE.Group[] = [];
   private sporePoints!: THREE.Points;
@@ -440,10 +448,23 @@ export class GraphicRenderer {
   private egoWaveDome!: THREE.Mesh;
   private egoReadyRing!: THREE.Mesh;
 
+  // 3D Weapon Slash FX (Tuning Rod lance corridor & Astral Pendulum mandala burst)
+  private rodThrustGroup = new THREE.Group();
+  private rodBladeMesh!: THREE.Mesh;
+  private rodCoreMesh!: THREE.Mesh;
+  private rodRingA!: THREE.Mesh;
+  private rodRingB!: THREE.Mesh;
+  private pendulumBurstGroup = new THREE.Group();
+  private pendTorus!: THREE.Mesh;
+  private pendCyl!: THREE.Mesh;
+  private pendInnerRing!: THREE.Mesh;
+
   // Shared lights
   private dirLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private heroPointLight!: THREE.PointLight;
+  private actionFlashLight!: THREE.PointLight;
+  private actionFlashColorScratch = new THREE.Color();
   private bgColorScratch = new THREE.Color();
   private fogColorScratch = new THREE.Color();
   private colorTargetScratch = new THREE.Color();
@@ -527,16 +548,120 @@ export class GraphicRenderer {
     this.heroPointLight.position.set(0, 60, 0);
     this.scene.add(this.heroPointLight);
 
+    this.actionFlashLight = new THREE.PointLight(0x00f0ff, 0, 460, 1.4);
+    this.actionFlashLight.position.set(0, 56, 0);
+    this.scene.add(this.actionFlashLight);
+
     // Textures
     this.lucidTex = createPaintedFloorTexture('lucid');
     this.hyperTex = createPaintedFloorTexture('hyperspace');
+    this.floorBumpTex = createFloorBumpTexture();
     this.sharedTextures.add(this.lucidTex);
     this.sharedTextures.add(this.hyperTex);
+    this.sharedTextures.add(this.floorBumpTex);
 
     // Hero 3D Rig (bold heroic presence!)
     this.hero = createHeroRig3D();
     this.hero.root.scale.setScalar(1.28);
     this.dynamicGroup.add(this.hero.root);
+
+    // 3D Weapon FX: TUNING ROD Lance Corridor
+    this.rodBladeMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0x00f0ff,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.rodBladeMesh.rotation.x = -Math.PI / 2;
+    this.rodBladeMesh.position.set(0.5, 22, 0);
+    this.rodCoreMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 0.34),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.rodCoreMesh.rotation.x = -Math.PI / 2;
+    this.rodCoreMesh.position.set(0.5, 23, 0);
+    const rodRingGeo = new THREE.TorusGeometry(1, 0.14, 6, 18);
+    this.rodRingA = new THREE.Mesh(
+      rodRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x00f0ff,
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.rodRingA.rotation.y = Math.PI / 2;
+    this.rodRingA.position.set(0.28, 22, 0);
+    this.rodRingB = new THREE.Mesh(
+      rodRingGeo.clone(),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd500,
+        transparent: true,
+        opacity: 0.75,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.rodRingB.rotation.y = Math.PI / 2;
+    this.rodRingB.position.set(0.68, 22, 0);
+    this.rodThrustGroup.add(this.rodBladeMesh, this.rodCoreMesh, this.rodRingA, this.rodRingB);
+    this.rodThrustGroup.visible = false;
+    this.dynamicGroup.add(this.rodThrustGroup);
+
+    // 3D Weapon FX: ASTRAL PENDULUM Mandala Collapse Burst
+    this.pendTorus = new THREE.Mesh(
+      new THREE.TorusGeometry(1, 0.085, 8, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0x00f0ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.pendTorus.rotation.x = Math.PI / 2;
+    this.pendTorus.position.y = 8;
+    this.pendCyl = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.0, 92, 24, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2a9d,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.pendCyl.position.y = 46;
+    this.pendInnerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.72, 6),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd500,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.pendInnerRing.rotation.x = -Math.PI / 2;
+    this.pendInnerRing.position.y = 4;
+    this.pendulumBurstGroup.add(this.pendTorus, this.pendCyl, this.pendInnerRing);
+    this.pendulumBurstGroup.visible = false;
+    this.dynamicGroup.add(this.pendulumBurstGroup);
 
     // 3D Hero "EGO DEATH READY" pulsing ground mandala ring
     this.egoReadyRing = new THREE.Mesh(
@@ -637,6 +762,9 @@ export class GraphicRenderer {
 
     // Abyss background 3D monoliths & sacred halo
     this.buildAbyssBackdrop();
+    if (this.qualityMode === 'perf') {
+      this.setQualityMode('perf');
+    }
     this.applyFrequencyTheme('lucid');
   }
 
@@ -864,10 +992,14 @@ export class GraphicRenderer {
       materials.add(mat);
       const anyMat = mat as unknown as {
         map?: THREE.Texture | null;
+        bumpMap?: THREE.Texture | null;
         uniforms?: Record<string, { value?: unknown }>;
       };
       if (anyMat.map && !this.sharedTextures.has(anyMat.map)) {
         textures.add(anyMat.map);
+      }
+      if (anyMat.bumpMap && !this.sharedTextures.has(anyMat.bumpMap)) {
+        textures.add(anyMat.bumpMap);
       }
       const uMap = anyMat.uniforms?.uMap?.value;
       if (uMap instanceof THREE.Texture && !this.sharedTextures.has(uMap)) {
@@ -902,6 +1034,28 @@ export class GraphicRenderer {
     };
   }
 
+  public setQualityMode(mode: 'high' | 'perf'): void {
+    this.qualityMode = mode;
+    if (!this.webglRenderer) return;
+    if (mode === 'perf') {
+      this.webglRenderer.shadowMap.enabled = false;
+      this.webglRenderer.setPixelRatio(1.0);
+    } else {
+      const isMobileView =
+        'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth <= 960;
+      this.webglRenderer.shadowMap.enabled = true;
+      this.webglRenderer.setPixelRatio(
+        Math.min(isMobileView ? 1.5 : 2, window.devicePixelRatio || 1)
+      );
+    }
+    this.webglRenderer.shadowMap.needsUpdate = true;
+    if (this.viewW > 0 && this.viewH > 0) {
+      this.webglRenderer.setSize(this.viewW, this.viewH, false);
+      if (this.composer) this.composer.setSize(this.viewW, this.viewH);
+      if (this.bloomPass) this.bloomPass.setSize(this.viewW, this.viewH);
+    }
+  }
+
   private rebuildStage3D(stage: StageLayout): void {
     // Dispose / clear old stage objects safely without leaking GPU memory on endless loops
     while (this.stageGroup.children.length > 0) {
@@ -916,6 +1070,7 @@ export class GraphicRenderer {
     this.mirrors = [];
     this.zones = [];
     this.propPairs = [];
+    this.canisterVisuals = [];
 
     // Dispose enemy rigs from previous chamber
     for (const rig of this.enemyRigs.values()) {
@@ -933,12 +1088,20 @@ export class GraphicRenderer {
       if (p.kind === 'solid') {
         // Textured top painted flagstone slab (height 14, top surface at Y=0!)
         const topGeo = new THREE.BoxGeometry(p.w, 14, p.h);
+        const repX = Math.max(1, p.w / 240);
+        const repY = Math.max(1, p.h / 240);
         const tex = this.lucidTex.clone();
-        tex.repeat.set(Math.max(1, p.w / 240), Math.max(1, p.h / 240));
+        tex.repeat.set(repX, repY);
         tex.needsUpdate = true;
+
+        const bump = this.floorBumpTex.clone();
+        bump.repeat.set(repX, repY);
+        bump.needsUpdate = true;
 
         const topMat = new THREE.MeshStandardMaterial({
           map: tex,
+          bumpMap: bump,
+          bumpScale: 2.2,
           roughness: 0.72,
           metalness: 0.14,
         });
@@ -1001,6 +1164,24 @@ export class GraphicRenderer {
             hyperCon.rotation.y = kyaw;
             this.stageGroup.add(lucidCon, hyperCon);
             this.propPairs.push({ lucidObj: lucidCon, hyperObj: hyperCon });
+          }
+
+          // Place sculpted framing Resonant Archways along rear outer edges of large islands
+          if (p.w >= 500 && p.h >= 400) {
+            const archSpecs: Array<[number, number, number]> = [
+              [p.x + p.w * 0.5, p.y + 18, 0],
+              [p.x + 18, p.y + p.h * 0.5, Math.PI * 0.5],
+            ];
+            for (const [ax, az, ayaw] of archSpecs) {
+              const archL = createResonantArchway3D('lucid');
+              const archH = createResonantArchway3D('hyperspace');
+              archL.position.set(ax, 0, az);
+              archH.position.set(ax, 0, az);
+              archL.rotation.y = ayaw;
+              archH.rotation.y = ayaw;
+              this.stageGroup.add(archL, archH);
+              this.propPairs.push({ lucidObj: archL, hyperObj: archH });
+            }
           }
         }
         solidIdx++;
@@ -1089,6 +1270,15 @@ export class GraphicRenderer {
 
       this.stageGroup.add(ring, inner);
       this.zones.push({ freq: z.freq, ring, inner });
+    }
+
+    // Build 3D interactive Resonant Canisters
+    for (const c of stage.canisters ?? []) {
+      const obj = createResonantCanister3D(c.kind);
+      obj.position.set(c.x, 0, c.y);
+      obj.visible = !c.detonated;
+      this.stageGroup.add(obj);
+      this.canisterVisuals.push({ id: c.id, kind: c.kind, obj });
     }
 
     // Snap follow camera to player spawn immediately on new stage load
@@ -1275,7 +1465,8 @@ export class GraphicRenderer {
     }
 
     // Rebuild 3D stage geometry if stage changed
-    const stageKey = `${snap.stage.seed}_${snap.stage.archetype}_${snap.stage.name}`;
+    const canKey = (snap.stage.canisters ?? []).map((c) => c.id).join(',');
+    const stageKey = `${snap.stage.seed}_${snap.stage.archetype}_${snap.stage.name}_${canKey}`;
     if (this.builtStageKey !== stageKey) {
       this.builtStageKey = stageKey;
       this.rebuildStage3D(snap.stage);
@@ -1293,13 +1484,14 @@ export class GraphicRenderer {
 
     // Dynamic Post-Processing: elevate selective Bloom & Chromatic edge during Breakthrough & Ego Wave!
     if (this.bloomPass && this.vignettePass) {
-      const targetBloom = snap.egoWave
+      const baseBloom = snap.egoWave
         ? 0.68
         : snap.phase === 'breakthrough'
         ? 0.42
         : snap.phase === 'crossing'
         ? 0.30
         : 0.22;
+      const targetBloom = this.qualityMode === 'perf' ? Math.min(0.35, baseBloom * 0.62) : baseBloom;
       this.bloomPass.strength += (targetBloom - this.bloomPass.strength) * Math.min(1, dt * 7);
 
       const targetChroma = snap.egoWave
@@ -1388,27 +1580,59 @@ export class GraphicRenderer {
     this.hero.haloRing.rotation.z = snap.time * 1.3;
     this.hero.haloRing.position.y = 23 + Math.sin(snap.time * 3.8) * 1.8;
 
-    // Weapon-specific 3D attack animation + 1:1 scaled Scythe crescent arc!
+    // Weapon-specific 3D attack animation + 1:1 scaled Scythe crescent / Rod lance / Pendulum mandala!
+    this.rodThrustGroup.visible = false;
+    this.pendulumBurstGroup.visible = false;
     if (p.slashTimer > 0) {
       const prog = 1 - p.slashTimer / Math.max(0.01, p.slashDuration);
       const ease = 1 - Math.pow(1 - prog, 2);
       const isFinisher = p.comboStep === 3;
+      const az = snap.attackZone;
       if (snap.weaponId === 'blade') {
-        // TUNING ROD: crisp forward linear lance thrust!
+        // TUNING ROD: crisp forward linear lance thrust + glowing 3D corridor!
         const thrust = Math.sin(prog * Math.PI);
         this.hero.upperBody.rotation.y = (isFinisher ? 0.25 : 0.14) * thrust;
         this.hero.weaponPivot.rotation.y = 0;
         this.hero.weaponPivot.rotation.z = 0;
         this.hero.weaponPivot.position.z = 1.0 + thrust * (isFinisher ? 18 : 12);
         this.hero.slashMat.opacity = 0;
+        const len = Math.max(120, az?.length ?? 220);
+        const hw = Math.max(18, az?.halfWidth ?? 26);
+        const rodCol = isFinisher ? 0xffd500 : snap.freq === 'hyperspace' ? 0xff2a9d : 0x00f0ff;
+        this.rodThrustGroup.visible = true;
+        this.rodThrustGroup.position.set(p.x, 0, p.y);
+        this.rodThrustGroup.rotation.y = -p.slashAngle;
+        this.rodThrustGroup.scale.set(len * (0.45 + ease * 0.65), 1, hw * 2.0);
+        (this.rodBladeMesh.material as THREE.MeshBasicMaterial).color.setHex(rodCol);
+        (this.rodBladeMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (isFinisher ? 0.85 : 0.68) * (1 - prog * 0.72));
+        (this.rodCoreMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - prog * 0.65));
+        (this.rodRingA.material as THREE.MeshBasicMaterial).color.setHex(rodCol);
+        (this.rodRingA.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.85 * (1 - prog));
+        (this.rodRingB.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.85 * (1 - prog));
+        this.rodRingA.scale.set(1, 0.55 + ease * 0.45, 0.55 + ease * 0.45);
+        this.rodRingB.scale.set(1, 0.45 + ease * 0.65, 0.45 + ease * 0.65);
       } else if (snap.weaponId === 'daggers') {
-        // ASTRAL PENDULUM: lifts & channels outward toward distant target circle!
+        // ASTRAL PENDULUM: glowing 3D mandala snap & collapse at target circle!
         const pulse = Math.sin(prog * Math.PI);
         this.hero.upperBody.rotation.y = p.slashDir * 0.22 * pulse;
         this.hero.weaponPivot.rotation.y = p.slashDir * 0.35 * pulse;
         this.hero.weaponPivot.rotation.z = -0.35 * pulse;
         this.hero.weaponPivot.position.z = 1.0 + pulse * 6;
         this.hero.slashMat.opacity = 0;
+        const rad = Math.max(36, az?.radius ?? 68);
+        const px = az?.x ?? p.x + Math.cos(p.slashAngle) * 180;
+        const py = az?.y ?? p.y + Math.sin(p.slashAngle) * 180;
+        const snapScale = isFinisher ? 1.18 - ease * 0.52 : 0.82 + ease * 0.3;
+        const pCol = isFinisher ? 0xffd500 : snap.freq === 'hyperspace' ? 0xff2a9d : 0x00f0ff;
+        this.pendulumBurstGroup.visible = true;
+        this.pendulumBurstGroup.position.set(px, 0, py);
+        this.pendulumBurstGroup.scale.set(rad * snapScale, 1.0 + (1 - prog) * 0.45, rad * snapScale);
+        (this.pendTorus.material as THREE.MeshBasicMaterial).color.setHex(pCol);
+        (this.pendTorus.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.94 * (1 - prog * 0.68));
+        (this.pendCyl.material as THREE.MeshBasicMaterial).color.setHex(isFinisher ? 0xffd500 : 0xff2a9d);
+        (this.pendCyl.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (isFinisher ? 0.36 : 0.24) * (1 - prog * 0.8));
+        this.pendInnerRing.rotation.z = snap.time * 8 + prog * 4;
+        (this.pendInnerRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - prog * 0.65));
       } else {
         // VOID SCYTHE: huge sweeping crescent arc scaled 1:1 to p.slashRadius!
         const swingSpan = isFinisher ? 4.0 : 3.4;
@@ -1444,6 +1668,14 @@ export class GraphicRenderer {
       : snap.phase === 'crossing'
       ? 2.45
       : 2.1;
+
+    if (snap.actionFlash && snap.actionFlash.strength > 0.01) {
+      this.actionFlashLight.position.set(snap.actionFlash.x, 64, snap.actionFlash.y);
+      this.actionFlashLight.color.copy(this.actionFlashColorScratch.set(snap.actionFlash.color));
+      this.actionFlashLight.intensity = Math.min(8, snap.actionFlash.strength * 5.2);
+    } else {
+      this.actionFlashLight.intensity *= Math.max(0, 1 - dt * 10);
+    }
     if (egoReady) {
       this.heroPointLight.color.set(0xffd500);
     } else {
@@ -1573,6 +1805,41 @@ export class GraphicRenderer {
       posAttr.needsUpdate = true;
     }
 
+    // 3b. Sync Interactive 3D Resonant Canisters (volatile blast / cryo stasis)
+    for (const cv of this.canisterVisuals) {
+      const live = snap.stage.canisters?.find((c) => c.id === cv.id);
+      if (!live || live.detonated) {
+        cv.obj.visible = false;
+        continue;
+      }
+      cv.obj.visible = true;
+      const fusing = live.fuseTimer > 0;
+      const jitter = fusing ? 4.5 : 0;
+      cv.obj.position.set(
+        live.x + (fusing ? Math.sin(snap.time * 72) * jitter : 0),
+        0,
+        live.y + (fusing ? Math.cos(snap.time * 68) * jitter : 0)
+      );
+      const pulse = fusing
+        ? 1.14 + Math.sin(snap.time * 52) * 0.16
+        : 1.0 + Math.sin(snap.time * 3.8 + live.x * 0.02) * 0.05;
+      cv.obj.scale.set(pulse, 1.0 + (fusing ? 0.1 : 0), pulse);
+      cv.obj.traverse((child) => {
+        if (child.userData.isCanisterCrest) {
+          child.rotation.y = snap.time * (fusing ? 10 : 2.6);
+          child.position.y = 54 + Math.sin(snap.time * 5 + live.y * 0.01) * 3.5;
+        }
+        if (child.userData.isCanisterCore && child instanceof THREE.Mesh) {
+          const mat = child.material as THREE.MeshBasicMaterial;
+          if (fusing && Math.sin(snap.time * 48) > 0) {
+            mat.color.setHex(0xffffff);
+          } else {
+            mat.color.setHex(cv.kind === 'volatile' ? 0xff7b2c : 0x00f0ff);
+          }
+        }
+      });
+    }
+
     // 4. Sync 3D Enemy Rigs, Golden Aegis Armor Barriers + Breakthrough Mutation Aura Rings!
     const aliveIds = new Set<number>();
     const mutated = snap.phase === 'breakthrough';
@@ -1581,7 +1848,7 @@ export class GraphicRenderer {
       aliveIds.add(e.id);
       let rig = this.enemyRigs.get(e.id);
       if (!rig) {
-        rig = createEnemyRig3D(e.kind, e.freq);
+        rig = createEnemyRig3D(e.kind, e.freq, !!e.isMiniboss);
         rig.root.scale.setScalar(e.isElite ? 1.44 : 1.28);
         this.dynamicGroup.add(rig.root);
         this.enemyRigs.set(e.id, rig);

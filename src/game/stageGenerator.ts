@@ -50,6 +50,18 @@ export interface EnemySpawnPoint {
   preferredFreq?: Frequency;
 }
 
+export interface ResonantCanister {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+  hp: number;
+  maxHp: number;
+  fuseTimer: number;
+  detonated: boolean;
+  kind: 'volatile' | 'cryo';
+}
+
 export interface StageLayout {
   seed: number;
   archetype: StageArchetype;
@@ -61,6 +73,7 @@ export interface StageLayout {
   mirrors: PrismMirror[];
   pillars: CoverPillar[];
   zones: ResonanceZone[];
+  canisters: ResonantCanister[];
   playerSpawn: { x: number; y: number };
   enemySpawns: EnemySpawnPoint[];
 }
@@ -113,7 +126,7 @@ function pickArchetype(chamberIndex: number, runSeed: number, isBoss: boolean): 
   return order[idx];
 }
 
-function buildTwinIslands(seed: number, rng: () => number): StageLayout {
+function buildTwinIslands(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
   const upperBridgeY = randInt(rng, 330, 365);
   const centerBridgeY = randInt(rng, 595, 625);
   const lowerBridgeY = randInt(rng, 855, 890);
@@ -313,7 +326,7 @@ function buildTwinIslands(seed: number, rng: () => number): StageLayout {
   };
 }
 
-function buildRingColiseum(seed: number, rng: () => number): StageLayout {
+function buildRingColiseum(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
   const horizBridgeY = randInt(rng, 595, 615);
   const vertBridgeX = randInt(rng, 1020, 1040);
 
@@ -468,7 +481,7 @@ function buildRingColiseum(seed: number, rng: () => number): StageLayout {
   };
 }
 
-function buildForkedTerraces(seed: number, rng: () => number): StageLayout {
+function buildForkedTerraces(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
   const upperBridgeY = randInt(rng, 385, 408);
   const lowerBridgeY = randInt(rng, 812, 835);
   const eastUpperY = randInt(rng, 385, 408);
@@ -643,7 +656,7 @@ function buildForkedTerraces(seed: number, rng: () => number): StageLayout {
   };
 }
 
-function buildMirrorCrucible(seed: number, rng: () => number): StageLayout {
+function buildMirrorCrucible(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
   const spokeOffsetH = randInt(rng, -12, 12);
   const spokeOffsetV = randInt(rng, -14, 14);
 
@@ -808,7 +821,7 @@ function buildMirrorCrucible(seed: number, rng: () => number): StageLayout {
   };
 }
 
-function buildBossSanctuary(seed: number, rng: () => number): StageLayout {
+function buildBossSanctuary(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
   const upperY = randInt(rng, 525, 545);
   const lowerY = randInt(rng, 845, 865);
   const overlookBridgeX = randInt(rng, 1015, 1035);
@@ -990,7 +1003,56 @@ function buildBossSanctuary(seed: number, rng: () => number): StageLayout {
   };
 }
 
-function expandStageLayout(layout: StageLayout, scale = 1.32): StageLayout {
+function populateResonantCanisters(
+  layout: Omit<StageLayout, 'canisters'>,
+  rng: () => number,
+  isBoss: boolean
+): ResonantCanister[] {
+  const result: ResonantCanister[] = [];
+  const solids = layout.platforms.filter((p) => p.kind === 'solid' && p.w >= 260 && p.h >= 240);
+  if (solids.length === 0) return result;
+  const targetCount = isBoss ? 4 : 3;
+  const margin = 84;
+
+  for (let attempt = 0; attempt < 48 && result.length < targetCount; attempt++) {
+    const plat = solids[(attempt + Math.floor(rng() * solids.length)) % solids.length];
+    const x = Math.round(randRange(rng, plat.x + margin, plat.x + plat.w - margin));
+    const y = Math.round(randRange(rng, plat.y + margin, plat.y + plat.h - margin));
+    if (Math.hypot(x - layout.playerSpawn.x, y - layout.playerSpawn.y) < 190) continue;
+    let blocked = false;
+    for (const m of layout.mirrors) {
+      if (Math.hypot(x - m.x, y - m.y) < 95) { blocked = true; break; }
+    }
+    if (blocked) continue;
+    for (const pil of layout.pillars) {
+      if (Math.hypot(x - (pil.x + pil.w * 0.5), y - (pil.y + pil.h * 0.5)) < 95) { blocked = true; break; }
+    }
+    if (blocked) continue;
+    for (const c of result) {
+      if (Math.hypot(x - c.x, y - c.y) < 130) { blocked = true; break; }
+    }
+    if (blocked) continue;
+    result.push({
+      id: `can_${result.length + 1}`,
+      x,
+      y,
+      r: 20,
+      hp: 1,
+      maxHp: 1,
+      fuseTimer: 0,
+      detonated: false,
+      kind: result.length % 2 === 0 ? 'volatile' : 'cryo',
+    });
+  }
+  return result;
+}
+
+function expandStageLayout(
+  layout: Omit<StageLayout, 'canisters'>,
+  scale = 1.32,
+  rng: () => number,
+  isBoss = false
+): StageLayout {
   const worldW = Math.round(layout.worldW * scale);
   const worldH = Math.round(layout.worldH * scale);
 
@@ -1034,7 +1096,7 @@ function expandStageLayout(layout: StageLayout, scale = 1.32): StageLayout {
     r: Math.round(z.r * 1.15),
   }));
 
-  return {
+  const expandedBase: Omit<StageLayout, 'canisters'> = {
     ...layout,
     worldW,
     worldH,
@@ -1052,6 +1114,11 @@ function expandStageLayout(layout: StageLayout, scale = 1.32): StageLayout {
       y: Math.round(s.y * scale),
     })),
   };
+
+  return {
+    ...expandedBase,
+    canisters: populateResonantCanisters(expandedBase, rng, isBoss),
+  };
 }
 
 export function generateStage(chamberIndex: number, runSeed: number, isBoss: boolean): StageLayout {
@@ -1059,7 +1126,7 @@ export function generateStage(chamberIndex: number, runSeed: number, isBoss: boo
   const rng = mulberry32(stageSeed);
   const archetype = pickArchetype(chamberIndex, runSeed, isBoss);
 
-  let layout: StageLayout;
+  let layout: Omit<StageLayout, 'canisters'>;
   switch (archetype) {
     case 'twin_islands':
       layout = buildTwinIslands(stageSeed, rng);
@@ -1077,7 +1144,7 @@ export function generateStage(chamberIndex: number, runSeed: number, isBoss: boo
       layout = buildBossSanctuary(stageSeed, rng);
       break;
   }
-  return expandStageLayout(layout, 1.32);
+  return expandStageLayout(layout, 1.32, rng, isBoss);
 }
 
 export function isPlatformActive(_kind: PlatformKind, _freq: Frequency): boolean {

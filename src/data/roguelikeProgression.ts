@@ -1044,6 +1044,89 @@ export function saveMetaSave(save: MetaSave): void {
   }
 }
 
+export interface ActiveRunSnapshot {
+  version: 1;
+  loopIndex: number;
+  pathIndex: number;
+  runSeed: number;
+  runTraces: number;
+  runEgoDeaths: number;
+  playerHp: number;
+  deathDefianceLeft: number;
+  runBuild: RunBuild;
+  pendingRouteBonus: 'none' | 'heal' | 'traces' | 'relic' | 'vault';
+  activeChamberRewardRelic: boolean;
+  savedAt: number;
+}
+
+const ACTIVE_RUN_STORAGE_KEY = 'between_active_run_v1';
+
+export function saveActiveRun(snap: ActiveRunSnapshot): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(ACTIVE_RUN_STORAGE_KEY, JSON.stringify(snap));
+  } catch {
+    // Ignore storage quota / privacy mode errors safely
+  }
+}
+
+export function loadActiveRun(): ActiveRunSnapshot | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(ACTIVE_RUN_STORAGE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<ActiveRunSnapshot> | null;
+    if (!p || typeof p !== 'object' || p.version !== 1) return null;
+    if (
+      typeof p.loopIndex !== 'number' || !Number.isFinite(p.loopIndex) || p.loopIndex < 1 ||
+      typeof p.pathIndex !== 'number' || !Number.isFinite(p.pathIndex) || p.pathIndex < 0 ||
+      typeof p.runSeed !== 'number' || !Number.isFinite(p.runSeed) ||
+      typeof p.playerHp !== 'number' || !Number.isFinite(p.playerHp) || p.playerHp <= 0 ||
+      !p.runBuild || typeof p.runBuild !== 'object' || !p.runBuild.organs
+    ) {
+      return null;
+    }
+    const organs = p.runBuild.organs;
+    if (!organs.slash || !organs.cast || !organs.dash) return null;
+    const validBonus =
+      p.pendingRouteBonus === 'heal' ||
+      p.pendingRouteBonus === 'traces' ||
+      p.pendingRouteBonus === 'relic' ||
+      p.pendingRouteBonus === 'vault'
+        ? p.pendingRouteBonus
+        : 'none';
+    return {
+      version: 1,
+      loopIndex: Math.floor(p.loopIndex),
+      pathIndex: Math.floor(p.pathIndex),
+      runSeed: p.runSeed >>> 0,
+      runTraces: typeof p.runTraces === 'number' && Number.isFinite(p.runTraces) ? Math.max(0, Math.floor(p.runTraces)) : 0,
+      runEgoDeaths: typeof p.runEgoDeaths === 'number' && Number.isFinite(p.runEgoDeaths) ? Math.max(0, Math.floor(p.runEgoDeaths)) : 0,
+      playerHp: Math.max(1, Math.floor(p.playerHp)),
+      deathDefianceLeft: typeof p.deathDefianceLeft === 'number' && Number.isFinite(p.deathDefianceLeft) ? Math.max(0, Math.floor(p.deathDefianceLeft)) : 0,
+      runBuild: {
+        ...p.runBuild,
+        items: Array.isArray(p.runBuild.items) ? p.runBuild.items : [],
+        entityBoons: p.runBuild.entityBoons && typeof p.runBuild.entityBoons === 'object' ? p.runBuild.entityBoons : {},
+      },
+      pendingRouteBonus: validBonus,
+      activeChamberRewardRelic: Boolean(p.activeChamberRewardRelic),
+      savedAt: typeof p.savedAt === 'number' && Number.isFinite(p.savedAt) ? p.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveRun(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function createInitialRunBuild(meta: MetaSave): RunBuild {
   const rerolls = clampInt(meta?.upgrades?.deep_recall ?? 0, 0, 5);
   return {
