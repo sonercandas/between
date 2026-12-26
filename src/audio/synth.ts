@@ -3,6 +3,8 @@
  * Multi-Track Adaptive Soundtrack, Katana-ZERO Combat SFX & Non-Verbal Entity Vocalization
  */
 
+import type { DosePhase } from '../data/entities';
+
 export type MusicMode = 'title' | 'explore' | 'combat' | 'boss' | 'entity';
 export type VoiceMode = 'entity' | 'subtle' | 'off';
 export type VoiceKind = 'mantis' | 'elf' | 'log' | 'boss';
@@ -179,9 +181,16 @@ export class AudioEngine {
   private musicMode: MusicMode = 'title';
   private frequency: FrequencyMode = 'lucid';
   private loopTier = 1;
+  private dosePhase: DosePhase = 'comeup';
+  private breathChain = 0;
 
   public setLoopTier(loop: number): void {
     this.loopTier = Math.max(1, Math.floor(loop));
+  }
+
+  public setDoseCurve(phase: DosePhase, chain: number): void {
+    this.dosePhase = phase;
+    this.breathChain = Math.max(0, Math.min(3, Math.floor(chain)));
   }
 
   // DMT Carrier Wave state (rising crystalline hum from 38% -> 75%, snaps out on Breakthrough!)
@@ -649,11 +658,13 @@ export class AudioEngine {
       case 'entity':
         bpm = 84;
         break;
-      case 'combat':
-        bpm = 122;
+      case 'combat': {
+        const phaseDelta = this.dosePhase === 'comeup' ? -6 : this.dosePhase === 'peak' ? 8 : -4;
+        bpm = 122 + phaseDelta + this.breathChain * 3;
         break;
+      }
       case 'boss':
-        bpm = 130;
+        bpm = 130 + this.breathChain * 2;
         break;
     }
     const slowScale = 1 + this.slowMoAmt * 0.42;
@@ -2198,6 +2209,19 @@ export class AudioEngine {
     // Warm coral harmonic fifth shimmer
     this.voiceTone(392.0, 0.22, 'sine', 0.09, 440.0, 0.65, 0, -0.18);
     this.voiceTone(587.33, 0.26, 'triangle', 0.06, 659.25, 0.72, 0.02, 0.18);
+  }
+
+  public sfxBreathChain(chain: number): void {
+    if (this.muted || !this.ctx) return;
+    const c = Math.max(1, Math.min(3, Math.floor(chain)));
+    const pitchMult = 1 + (c - 1) * 0.14;
+    // Rising crystalline inhale chord scaled by chain depth (1..3)
+    this.voiceTone(293.66 * pitchMult, 0.42, 'sine', 0.12, 440.0 * pitchMult, 0.68, 0.0, -0.2);
+    this.voiceTone(349.23 * pitchMult, 0.46, 'triangle', 0.09, 523.25 * pitchMult, 0.72, 0.03, 0.2);
+    this.voiceTone(440.0 * pitchMult, 0.52, 'sine', 0.08 + c * 0.015, 659.25 * pitchMult, 0.78, 0.06, 0.0);
+    if (c >= 2) {
+      this.voiceNoise(0.28, 'bandpass', 900 * pitchMult, 2400 * pitchMult, 1.4, 0.06, 0.45, 0.0, 0);
+    }
   }
 }
 

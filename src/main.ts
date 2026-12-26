@@ -9,7 +9,9 @@ import {
   buildIntroLog,
   buildMachineElfEncounter,
   buildMantisEncounter,
+  DOSE_PHASE_META,
   getChapterPath,
+  getDosePhaseForRoom,
 } from './data/entities';
 import {
   ACTION_ORGANS,
@@ -52,7 +54,7 @@ import {
   loadGameSettings,
   saveGameSettings,
 } from './data/settings';
-import { ChamberMode, CombatEngine, ExitPortalSpec, HudState } from './game/combatEngine';
+import { CarryMomentum, ChamberMode, CombatEngine, ExitPortalSpec, HudState } from './game/combatEngine';
 import {
   openBoonModal,
   openDmtSealModal,
@@ -82,7 +84,9 @@ const valThresh = document.getElementById('val-thresh')!;
 const hudChap = document.getElementById('hud-chap')!;
 const hudRoom = document.getElementById('hud-room')!;
 const hudWave = document.getElementById('hud-wave')!;
+const hudDosePhase = document.getElementById('hud-dose-phase')!;
 const hudSync = document.getElementById('hud-sync')!;
+const hudChain = document.getElementById('hud-chain')!;
 const hudTraces = document.getElementById('hud-traces')!;
 const hudSlashChip = document.getElementById('hud-slash-chip')!;
 const comboPipsEl = document.getElementById('combo-pips')!;
@@ -142,6 +146,9 @@ let transitioning = false;
 let activeModalKind: 'none' | 'pause' | 'build' | 'chapters' | 'summary' | 'settings' = 'none';
 let pendingRouteBonus: 'none' | 'heal' | 'traces' | 'relic' | 'vault' = 'none';
 let activeChamberRewardRelic = false;
+let breathChain = 0;
+let maxBreathChainRun = 0;
+let pendingCarryMomentum: CarryMomentum | null = null;
 let touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
 function toRoman(n: number): string {
@@ -226,6 +233,7 @@ function persistActiveRun(): void {
     runBuild,
     pendingRouteBonus,
     activeChamberRewardRelic,
+    breathChain,
     savedAt: Date.now(),
   });
   refreshContinueButton();
@@ -285,6 +293,7 @@ function renderPathRail(isSandbox: boolean): void {
   const path = getChapterPath(chapterIndex);
   hudPathRail.classList.remove('hidden');
   hudPathRail.innerHTML = path.map((node, i) => {
+    const sep = i === 3 || i === 7 ? '<span class="rail-sep" aria-hidden="true"></span>' : '';
     const stateCls = i < pathIndex ? ' done' : i === pathIndex ? ' current' : '';
     const sym =
       node.type === 'mantis'
@@ -298,7 +307,7 @@ function renderPathRail(isSandbox: boolean): void {
               : node.type === 'boss'
                 ? '♛'
                 : String(i + 1);
-    return `<span class="path-pip kind-${node.type}${stateCls}" title="${i + 1}. ${node.title}">${sym}</span>`;
+    return `${sep}<span class="path-pip kind-${node.type}${stateCls}" title="${i + 1}. ${node.title}">${sym}</span>`;
   }).join('');
 }
 
@@ -357,6 +366,8 @@ function updateHud(hud: HudState): void {
     hudChap.textContent = 'NEURO-LAB';
     hudRoom.textContent = 'INFINITE-HP DUMMY SANDBOX';
     hudWave.textContent = `DPS ${hud.sandboxDps}`;
+    hudDosePhase.classList.add('hidden');
+    hudChain.classList.add('hidden');
     neuroLab.updateHudMetrics(hud);
   } else {
     const path = getChapterPath(chapterIndex);
@@ -372,6 +383,18 @@ function updateHud(hud: HudState): void {
       : hud.waveCount === 0
       ? 'SANCTUM'
       : `WAVE ${hud.waveIndex}/${hud.waveCount}`;
+    const dpMeta = DOSE_PHASE_META[hud.dosePhase];
+    hudDosePhase.classList.remove('hidden', 'phase-comeup', 'phase-peak', 'phase-afterglow');
+    hudDosePhase.classList.add(`phase-${hud.dosePhase}`);
+    hudDosePhase.textContent = dpMeta.label;
+    hudDosePhase.title = dpMeta.summary;
+    if (hud.breathChain > 0) {
+      hudChain.classList.remove('hidden');
+      hudChain.textContent = `⚡ CHAIN ×${hud.breathChain}`;
+      hudChain.title = `Breath Held: +${hud.breathChain * 16}% next relic purity · +${hud.breathChain * 25}% Traces · +${hud.breathChain * 35}◈ & +${hud.breathChain * 8} HP on exhale`;
+    } else {
+      hudChain.classList.add('hidden');
+    }
   }
   hudSync.textContent = `SYNC ×${hud.syncMult.toFixed(1)}`;
   hudTraces.textContent = `◈ ${meta.traces + runTraces + hud.traces}`;
@@ -402,7 +425,8 @@ function transitionWithCurtain(
   title: string,
   subtitle: string,
   onMidpoint: () => void,
-  onFinished?: () => void
+  onFinished?: () => void,
+  fast = false
 ): void {
   if (transitioning) return;
   transitioning = true;
@@ -413,6 +437,10 @@ function transitionWithCurtain(
   ccSub.textContent = subtitle;
   chamberCurtain.classList.add('visible');
 
+  const tMid = fast ? 120 : 420;
+  const tHold = fast ? 160 : 620;
+  const tOut = fast ? 100 : 360;
+
   window.setTimeout(() => {
     onMidpoint();
     window.setTimeout(() => {
@@ -420,9 +448,9 @@ function transitionWithCurtain(
       window.setTimeout(() => {
         transitioning = false;
         if (onFinished) onFinished();
-      }, 360);
-    }, 620);
-  }, 420);
+      }, tOut);
+    }, tHold);
+  }, tMid);
 }
 
 function getExtractionBonusRate(): number {
@@ -564,13 +592,14 @@ function openNextPortals(): void {
   engine.openExitPortals(specs);
 }
 
-function openCompoundDraftFlow(tracesEarned: number, titleOverride?: string): void {
+function openCompoundDraftFlow(tracesEarned: number, titleOverride?: string, purityBonus = 0): void {
   const families: CompoundFamily[] = ['psychedelic', 'dissociative', 'stimulant', 'empathogen'];
   const familyBias: CompoundFamily = families[(pathIndex + loopIndex) % families.length];
   const allSealed = getUnsealedOrgans(runBuild).length === 0;
 
   openBoonModal({
     build: runBuild,
+    purityBonus,
     title:
       titleOverride ??
       (allSealed ? '✦ DMT RESONANCE · AMPLIFY SEALED ORGAN' : 'RELIC CLAIMED · ATTACH A COMPOUND'),
@@ -581,17 +610,33 @@ function openCompoundDraftFlow(tracesEarned: number, titleOverride?: string): vo
     onPick: (offer: CompoundOffer) => {
       audio.sfxUi(true);
       attachCompound(runBuild, offer.organ, offer.family);
+      if (purityBonus > 0) {
+        const org = runBuild.organs[offer.organ];
+        if (org.dmtSeal) {
+          org.dmtSeal.resonance += purityBonus;
+        } else {
+          org.potencyBonus += purityBonus;
+        }
+        const bonusTraces = purityBonus * 35;
+        runTraces += bonusTraces;
+        meta.traces += bonusTraces;
+        saveMetaSave(meta);
+        refreshTitleTraces();
+        engine.healPlayer(purityBonus * 8);
+      }
       renderLoadoutPips();
       engine.applyModifiers(computeCombatModifiers(runBuild, meta));
       persistActiveRun();
       openNextPortals();
     },
     onSalvage: (bonusTraces: number, healHp: number) => {
-      runTraces += bonusTraces;
-      meta.traces += bonusTraces;
+      const totalTraces = bonusTraces + purityBonus * 35;
+      const totalHeal = healHp + purityBonus * 8;
+      runTraces += totalTraces;
+      meta.traces += totalTraces;
       saveMetaSave(meta);
       refreshTitleTraces();
-      engine.healPlayer(healHp);
+      engine.healPlayer(totalHeal);
       persistActiveRun();
       openNextPortals();
     },
@@ -624,6 +669,17 @@ function openRelicDraftFlow(title: string, subtitle: string): void {
 
 const engine = new CombatEngine(canvas, {
   onHudUpdate: updateHud,
+  onChamberReadyForRelic: () => {
+    if (inSandbox || breathChain >= 3) return null;
+    const path = getChapterPath(chapterIndex);
+    const cur = path[pathIndex];
+    const next = path[pathIndex + 1];
+    if (!cur || !next) return null;
+    if (cur.type !== 'combat' || (next.type !== 'combat' && next.type !== 'miniboss')) {
+      return null;
+    }
+    return { canChain: true, nextChain: breathChain + 1, nextRoomTitle: next.title };
+  },
   onRelicClaimed: ({ tracesEarned, egoDeaths, kind }) => {
     runTraces += tracesEarned;
     runEgoDeaths += egoDeaths;
@@ -640,6 +696,10 @@ const engine = new CombatEngine(canvas, {
     engine.setPaused(true);
 
     if (kind === 'fountain') {
+      if (breathChain > 0) {
+        breathChain = 0;
+        engine.clearBreathChain();
+      }
       // Calm Sanctum Pre-Boss Preparation (Boon-style 3-card window!)
       audio.setMusicMode('entity');
       const mods = computeCombatModifiers(runBuild, meta);
@@ -670,22 +730,69 @@ const engine = new CombatEngine(canvas, {
       return;
     }
 
+    const exhaleChain = breathChain;
+    if (breathChain > 0) {
+      breathChain = 0;
+      engine.clearBreathChain();
+    }
+
     audio.setMusicMode('explore');
     const node = getChapterPath(chapterIndex)[pathIndex];
     if (node?.type === 'miniboss' || activeChamberRewardRelic) {
       activeChamberRewardRelic = false;
+      let exhalePrefix = '';
+      if (exhaleChain > 0) {
+        const unsealed = getUnsealedOrgans(runBuild);
+        const targetId: OrganId = unsealed.length > 0 ? unsealed[0] : 'slash';
+        const org = runBuild.organs[targetId];
+        if (org.dmtSeal) {
+          org.dmtSeal.resonance += exhaleChain;
+        } else {
+          org.potencyBonus += exhaleChain;
+        }
+        const bonusTraces = exhaleChain * 35;
+        runTraces += bonusTraces;
+        meta.traces += bonusTraces;
+        saveMetaSave(meta);
+        refreshTitleTraces();
+        engine.healPlayer(exhaleChain * 8);
+        engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+        exhalePrefix = `⚡ BREATH EXHALED (CHAIN ×${exhaleChain}: +${exhaleChain * 16}% POWER · +${exhaleChain * 35}◈ · +${exhaleChain * 8} HP) · `;
+      }
       openRelicDraftFlow(
         node?.type === 'miniboss'
           ? 'MID-BOSS DEFEATED · SET & SETTING RELIC'
           : 'RELIC SHRINE CLEARED · SET & SETTING RELIC',
-        `+${tracesEarned} TRACES BANKED · PERMANENTLY LOCK 1 RELIC INTO YOUR 5 SLOTS (OR SALVAGE)`
+        `${exhalePrefix}+${tracesEarned} TRACES BANKED · PERMANENTLY LOCK 1 RELIC INTO YOUR 5 SLOTS (OR SALVAGE)`
       );
       return;
     }
     void pathLen;
-    openCompoundDraftFlow(tracesEarned);
+    openCompoundDraftFlow(tracesEarned, undefined, exhaleChain);
   },
   onPortalEntered: (portalId: string) => {
+    if (portalId === 'portal_chain_breath') {
+      const tel = engine.getChamberTelemetry();
+      runTraces += tel.tracesEarned;
+      runEgoDeaths += tel.egoDeaths;
+      meta.traces += tel.tracesEarned;
+      meta.totalEgoDeaths += tel.egoDeaths;
+      meta.bestChamber = Math.max(
+        meta.bestChamber,
+        (loopIndex - 1) * 20 + (chapterIndex - 1) * 10 + pathIndex + 1
+      );
+      saveMetaSave(meta);
+      refreshTitleTraces();
+      breathChain = Math.min(3, breathChain + 1);
+      maxBreathChainRun = Math.max(maxBreathChainRun, breathChain);
+      pendingCarryMomentum = engine.getCarryMomentum();
+      pendingRouteBonus = 'none';
+      activeChamberRewardRelic = false;
+      pathIndex += 1;
+      enterCurrentChamber(true, undefined, true);
+      return;
+    }
+
     if (portalId === 'portal_extract') {
       const bonusRate = getExtractionBonusRate();
       lastExtractionBonus = Math.max(30, Math.round(runTraces * bonusRate));
@@ -705,6 +812,8 @@ const engine = new CombatEngine(canvas, {
       // Advance from Chapter I into Chapter II: THE CHRYSANTHEMUM with +45% HP breather!
       chapterIndex = 2;
       pathIndex = 0;
+      breathChain = 0;
+      pendingCarryMomentum = null;
       pendingRouteBonus = 'none';
       activeChamberRewardRelic = false;
       const mods = computeCombatModifiers(runBuild, meta);
@@ -723,6 +832,8 @@ const engine = new CombatEngine(canvas, {
       loopIndex += 1;
       chapterIndex = 1;
       pathIndex = 0;
+      breathChain = 0;
+      pendingCarryMomentum = null;
       runSeed = (Date.now() ^ Math.floor(Math.random() * 1e6) ^ (loopIndex * 7919)) >>> 0;
       pendingRouteBonus = 'none';
       activeChamberRewardRelic = false;
@@ -876,6 +987,9 @@ function startNeuroLabDemo(): void {
   loopIndex = 1;
   runTraces = 0;
   runEgoDeaths = 0;
+  breathChain = 0;
+  maxBreathChainRun = 0;
+  pendingCarryMomentum = null;
   runBuild = createInitialRunBuild(meta);
 
   titleOverlay.classList.add('hidden');
@@ -914,6 +1028,9 @@ function continueSavedRun(): void {
   lastExtractionBonus = 0;
   pendingRouteBonus = snap.pendingRouteBonus;
   activeChamberRewardRelic = snap.activeChamberRewardRelic;
+  breathChain = snap.breathChain ?? 0;
+  maxBreathChainRun = breathChain;
+  pendingCarryMomentum = null;
   runBuild = snap.runBuild;
 
   titleOverlay.classList.add('hidden');
@@ -945,6 +1062,9 @@ function startNewRun(): void {
   lastExtractionBonus = 0;
   pendingRouteBonus = 'none';
   activeChamberRewardRelic = false;
+  breathChain = 0;
+  maxBreathChainRun = 0;
+  pendingCarryMomentum = null;
   runBuild = createInitialRunBuild(meta);
   meta.runsPlayed += 1;
   saveMetaSave(meta);
@@ -962,7 +1082,10 @@ function startNewRun(): void {
 
   const first = getChapterPath(chapterIndex)[0];
   if (meta.runsPlayed === 1) {
-    engine.loadChamber(0, runSeed, 'combat', first.waves ?? 2, mods, 1, 0, false, chapterIndex);
+    engine.loadChamber(0, runSeed, 'combat', first.waves ?? 2, mods, 1, 0, false, chapterIndex, {
+      dosePhase: 'comeup',
+      breathChain: 0,
+    });
     persistActiveRun();
     engine.setPaused(true);
     audio.setMusicMode('entity');
@@ -987,17 +1110,22 @@ function advancePath(): void {
 
 function enterCurrentChamber(
   withCurtain = true,
-  restoreVitals?: { hp: number; dd: number }
+  restoreVitals?: { hp: number; dd: number },
+  fastChain = false
 ): void {
   const path = getChapterPath(chapterIndex);
   const node = path[pathIndex];
   if (!restoreVitals) {
     runBuild.chamberCounter += 1; // Alternates Dimmer Switch DIM/BRIGHT every room!
   }
+  const dosePhase = getDosePhaseForRoom(pathIndex);
   const mods = computeCombatModifiers(runBuild, meta);
-  const kicker = `CH ${toRoman(chapterIndex)} · LOOP ${toRoman(loopIndex)} · CHAMBER ${pathIndex + 1} OF ${path.length}`;
-  const subText =
-    loopIndex > 1 && node.type === 'boss'
+  const kicker = fastChain
+    ? `⚡ BREATH HELD · CHAIN ×${breathChain}`
+    : `CH ${toRoman(chapterIndex)} · LOOP ${toRoman(loopIndex)} · CHAMBER ${pathIndex + 1} OF ${path.length}`;
+  const subText = fastChain
+    ? `MOMENTUM CARRIED · +${breathChain * 16}% NEXT RELIC PURITY · +${breathChain * 25}% TRACES`
+    : loopIndex > 1 && node.type === 'boss'
       ? `Loop ${toRoman(loopIndex)} Guardian · Escalating Resonance`
       : node.subtitle;
 
@@ -1007,7 +1135,12 @@ function enterCurrentChamber(
     const bonusElites = pendingRouteBonus === 'traces' ? 1 : 0;
 
     if (node.type === 'mantis' || node.type === 'elf') {
-      engine.loadChamber(pathIndex, runSeed, 'calm', 0, mods, loopIndex, 0, false, chapterIndex);
+      breathChain = 0;
+      pendingCarryMomentum = null;
+      engine.loadChamber(pathIndex, runSeed, 'calm', 0, mods, loopIndex, 0, false, chapterIndex, {
+        dosePhase,
+        breathChain: 0,
+      });
       if (restoreVitals) {
         engine.restorePlayerVitals(restoreVitals.hp, restoreVitals.dd);
       }
@@ -1027,6 +1160,9 @@ function enterCurrentChamber(
         ? 'sanctum'
         : 'combat';
 
+    const carry = pendingCarryMomentum;
+    pendingCarryMomentum = null;
+
     audio.setMusicMode(mode === 'boss' || mode === 'miniboss' ? 'boss' : mode === 'sanctum' ? 'explore' : 'combat');
     engine.loadChamber(
       pathIndex,
@@ -1037,7 +1173,8 @@ function enterCurrentChamber(
       loopIndex,
       bonusElites,
       isVault,
-      chapterIndex
+      chapterIndex,
+      { dosePhase, breathChain, carryMomentum: carry }
     );
     if (restoreVitals) {
       engine.restorePlayerVitals(restoreVitals.hp, restoreVitals.dd);
@@ -1102,7 +1239,7 @@ function enterCurrentChamber(
   };
 
   if (withCurtain) {
-    transitionWithCurtain(kicker, node.title, subText, loadNow, afterCurtain);
+    transitionWithCurtain(kicker, node.title, subText, loadNow, afterCurtain, fastChain);
   } else {
     loadNow();
     afterCurtain();
@@ -1385,6 +1522,7 @@ function showRunSummary(extracted: boolean): void {
         <span class="sum-chip"><b>WEAPON</b>${activeWeapon}</span>
         ${organChips}
         <span class="sum-chip"><b>CANISTERS</b>${tel.canisters}</span>
+        ${maxBreathChainRun > 0 ? `<span class="sum-chip is-rx">⚡ MAX CHAIN ×${maxBreathChainRun}</span>` : ''}
         ${rxChips}
       </div>
       <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
@@ -1955,13 +2093,16 @@ syncTouchUI();
     inRun = true;
     inSandbox = false;
     chapterIndex = 2;
-    pathIndex = 4;
+    pathIndex = 6;
     titleOverlay.classList.add('hidden');
     modalOverlay.classList.add('hidden');
     hudTop.classList.remove('hidden');
     hudBottom.classList.remove('hidden');
     syncTouchUI();
-    engine.loadChamber(4, 4242, 'miniboss', 1, computeCombatModifiers(runBuild, meta), loopIndex, 0, false, 2);
+    engine.loadChamber(6, 4242, 'miniboss', 1, computeCombatModifiers(runBuild, meta), loopIndex, 0, false, 2, {
+      dosePhase: 'peak',
+      breathChain: 0,
+    });
     engine.setPaused(false);
     engine.debugSpawnImmediateWave();
   },
@@ -2020,6 +2161,98 @@ syncTouchUI();
     syncTouchUI();
     engine.loadChamber(2, 4242, 'combat', 2, computeCombatModifiers(runBuild, meta), loopIndex, 0, true, 1);
     engine.setPaused(false);
+  },
+  loadRoomDemo: (pIdx: number, ch: 1 | 2 = 1, chain = 0, carryThresh = 0, carrySync = 1.0) => {
+    inRun = true;
+    inSandbox = false;
+    chapterIndex = ch;
+    const path = getChapterPath(ch);
+    pathIndex = Math.max(0, Math.min(path.length - 1, Math.floor(pIdx)));
+    const node = path[pathIndex];
+    const clampedChain = Math.max(0, Math.min(3, Math.floor(chain)));
+    breathChain = clampedChain;
+    maxBreathChainRun = Math.max(maxBreathChainRun, clampedChain);
+    pendingCarryMomentum = null;
+    titleOverlay.classList.add('hidden');
+    modalOverlay.classList.add('hidden');
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    syncTouchUI();
+    const mode: ChamberMode =
+      node.type === 'boss'
+        ? 'boss'
+        : node.type === 'miniboss'
+          ? 'miniboss'
+          : node.type === 'sanctum'
+            ? 'sanctum'
+            : node.type === 'mantis' || node.type === 'elf'
+              ? 'calm'
+              : 'combat';
+    const dosePhase = getDosePhaseForRoom(pathIndex);
+    const carry: CarryMomentum | null =
+      clampedChain > 0 ? { threshold: carryThresh, syncMult: carrySync } : null;
+    engine.loadChamber(
+      pathIndex,
+      4242,
+      mode,
+      node.waves ?? 2,
+      computeCombatModifiers(runBuild, meta),
+      loopIndex,
+      0,
+      false,
+      ch,
+      { dosePhase, breathChain: clampedChain, carryMomentum: carry }
+    );
+    engine.setPaused(false);
+    if (mode === 'combat' || mode === 'miniboss' || mode === 'boss') {
+      engine.debugSpawnImmediateWave();
+    }
+  },
+  triggerClearWithChainPortalDemo: () => {
+    engine.debugTriggerClearWithRelic();
+  },
+  enterChainPortalDemo: () => {
+    const tel = engine.getChamberTelemetry();
+    runTraces += tel.tracesEarned;
+    runEgoDeaths += tel.egoDeaths;
+    meta.traces += tel.tracesEarned;
+    meta.totalEgoDeaths += tel.egoDeaths;
+    meta.bestChamber = Math.max(
+      meta.bestChamber,
+      (loopIndex - 1) * 20 + (chapterIndex - 1) * 10 + pathIndex + 1
+    );
+    saveMetaSave(meta);
+    refreshTitleTraces();
+    breathChain = Math.min(3, breathChain + 1);
+    maxBreathChainRun = Math.max(maxBreathChainRun, breathChain);
+    pendingCarryMomentum = engine.getCarryMomentum();
+    pendingRouteBonus = 'none';
+    activeChamberRewardRelic = false;
+    pathIndex += 1;
+    enterCurrentChamber(false, undefined, true);
+    engine.debugSpawnImmediateWave();
+  },
+  exhaleChainDemo: () => {
+    const c = breathChain;
+    breathChain = 0;
+    engine.clearBreathChain();
+    openCompoundDraftFlow(40, undefined, c);
+  },
+  getFlowState: () => {
+    const eng = engine.getFlowDebugState();
+    return {
+      ...eng,
+      chapterIndex,
+      pathIndex,
+      breathChain,
+      engineBreathChain: eng.breathChain,
+      maxBreathChainRun,
+      organPotencies: {
+        slash: runBuild.organs.slash.potencyBonus,
+        cast: runBuild.organs.cast.potencyBonus,
+        dash: runBuild.organs.dash.potencyBonus,
+      },
+    };
   },
 };
 

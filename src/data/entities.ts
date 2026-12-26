@@ -69,6 +69,42 @@ export const CHAPTERS: ChapterDef[] = [
   }
 ];
 
+export type DosePhase = 'comeup' | 'peak' | 'afterglow';
+
+export interface DosePhaseMeta {
+  id: DosePhase;
+  label: string;
+  accent: string;
+  summary: string;
+}
+
+export const DOSE_PHASE_META: Record<DosePhase, DosePhaseMeta> = {
+  comeup: {
+    id: 'comeup',
+    label: '▲ COME-UP',
+    accent: '#00e5ff',
+    summary: 'Onset · +20% Surge gain · -8% foe speed',
+  },
+  peak: {
+    id: 'peak',
+    label: '◆ PEAK',
+    accent: '#ff2a9d',
+    summary: 'Apex · -28% Surge decay · +12% Surge · +18% Traces · +10% foe speed',
+  },
+  afterglow: {
+    id: 'afterglow',
+    label: '☀ AFTERGLOW',
+    accent: '#34f5a8',
+    summary: 'Clarity · +8% Crit · +15% Healing',
+  },
+};
+
+export function getDosePhaseForRoom(pathIndex: number): DosePhase {
+  if (pathIndex <= 2) return 'comeup';
+  if (pathIndex <= 6) return 'peak';
+  return 'afterglow';
+}
+
 export interface ChamberNode {
   id: number;
   type: 'combat' | 'mantis' | 'elf' | 'miniboss' | 'sanctum' | 'boss';
@@ -78,16 +114,16 @@ export interface ChamberNode {
 }
 
 export const CHAPTER_1_PATH: ChamberNode[] = [
-  { id: 0, type: 'combat',   title: 'THE WAITING ROOM',   subtitle: 'Count to Ten · Carrier Wave Hum', waves: 2 },
-  { id: 1, type: 'combat',   title: 'PEELING WALLPAPER',  subtitle: 'Twin Floating Slabs · Wide Bridges', waves: 3 },
-  { id: 2, type: 'mantis',   title: 'BEHIND THE GLASS',   subtitle: 'Observation Slit — Mantis Observer' },
-  { id: 3, type: 'combat',   title: 'CRYSTAL GALLERY',    subtitle: 'Arena Crystals & Laser Sentinels', waves: 3 },
-  { id: 4, type: 'miniboss', title: 'THE CALIBRATOR',     subtitle: 'Mid-Boss · Gatekeeper of the Waiting Room', waves: 1 },
-  { id: 5, type: 'elf',      title: 'FOLDING RAFTERS',    subtitle: 'Impossible Origami — Machine Elves' },
-  { id: 6, type: 'combat',   title: 'CHRYSANTHEMUM EDGE', subtitle: 'Split Bridges · Patterns Blooming Below', waves: 3 },
-  { id: 7, type: 'combat',   title: 'THE MEMBRANE RING',  subtitle: 'Open Floor · Almost Through', waves: 3 },
-  { id: 8, type: 'sanctum',  title: 'THE STILLNESS',      subtitle: 'Quiet Before Your Own Ego Fights Back' },
-  { id: 9, type: 'boss',     title: 'THE DEFAULT MODE',   subtitle: 'Chapter I Boss · Holding Onto Waking', waves: 1 }
+  { id: 0, type: 'combat',   title: 'THE WAITING ROOM',   subtitle: 'Come-Up · Count to Ten · Carrier Wave Hum', waves: 2 },
+  { id: 1, type: 'combat',   title: 'PEELING WALLPAPER',  subtitle: 'Come-Up · Twin Floating Slabs · Wide Bridges', waves: 2 },
+  { id: 2, type: 'mantis',   title: 'BEHIND THE GLASS',   subtitle: 'Come-Up · Observation Slit — Mantis Observer' },
+  { id: 3, type: 'combat',   title: 'CRYSTAL GALLERY',    subtitle: 'Peak · Arena Crystals & Laser Sentinels', waves: 3 },
+  { id: 4, type: 'combat',   title: 'CHRYSANTHEMUM EDGE', subtitle: 'Peak · Split Bridges · Patterns Blooming Below', waves: 3 },
+  { id: 5, type: 'combat',   title: 'THE MEMBRANE RING',  subtitle: 'Peak · Open Floor · Almost Through', waves: 3 },
+  { id: 6, type: 'miniboss', title: 'THE CALIBRATOR',     subtitle: 'Peak · Mid-Boss Gatekeeper of the Waiting Room', waves: 1 },
+  { id: 7, type: 'elf',      title: 'FOLDING RAFTERS',    subtitle: 'Afterglow · Impossible Origami — Machine Elves' },
+  { id: 8, type: 'sanctum',  title: 'THE STILLNESS',      subtitle: 'Afterglow · Quiet Before Your Own Ego Fights Back' },
+  { id: 9, type: 'boss',     title: 'THE DEFAULT MODE',   subtitle: 'Afterglow · Chapter I Boss · Holding Onto Waking', waves: 1 }
 ];
 
 export function buildMantisEncounter(loopIndex = 1): EntityEncounter {
@@ -223,16 +259,16 @@ export function buildSanctumEncounter(): EntityEncounter {
 }
 
 export const CHAPTER_2_PATH: ChamberNode[] = [
-  { id: 0, type: 'combat',   title: 'THE STAINED MEMBRANE',     subtitle: 'Jade Glass & Blooming Petals', waves: 2 },
-  { id: 1, type: 'combat',   title: 'PETAL CLOISTER',           subtitle: 'Chromatic Lotuses & Glass Lancers', waves: 3 },
-  { id: 2, type: 'mantis',   title: 'BEYOND THE GLASS',         subtitle: 'Observation Dome — Mantis Observer' },
-  { id: 3, type: 'combat',   title: 'REFRACTORY NAVE',          subtitle: 'Cathedral Prism Corridors', waves: 3 },
-  { id: 4, type: 'miniboss', title: 'THE KALEIDOSCOPE WARDEN',  subtitle: 'Mid-Boss · Six-Vane Rose Gatekeeper', waves: 1 },
-  { id: 5, type: 'elf',      title: 'ORIGAMI BELFRY',           subtitle: 'Stained Belfry — Machine Elves' },
-  { id: 6, type: 'combat',   title: 'CHRYSANTHEMUM GARDEN',     subtitle: 'Living Mandala Courtyards', waves: 3 },
-  { id: 7, type: 'combat',   title: 'APEX GALLERY',             subtitle: 'High Dome · Final Trial', waves: 3 },
-  { id: 8, type: 'sanctum',  title: 'THE BLOOMING STILLNESS',   subtitle: 'Quiet Before The Observer Opens', },
-  { id: 9, type: 'boss',     title: 'THE OBSERVER’S LENS',      subtitle: 'Chapter II Boss · Living Cathedral Iris', waves: 1 },
+  { id: 0, type: 'combat',   title: 'THE STAINED MEMBRANE',     subtitle: 'Come-Up · Jade Glass & Blooming Petals', waves: 2 },
+  { id: 1, type: 'combat',   title: 'PETAL CLOISTER',           subtitle: 'Come-Up · Chromatic Lotuses & Glass Lancers', waves: 2 },
+  { id: 2, type: 'mantis',   title: 'BEYOND THE GLASS',         subtitle: 'Come-Up · Observation Dome — Mantis Observer' },
+  { id: 3, type: 'combat',   title: 'REFRACTORY NAVE',          subtitle: 'Peak · Cathedral Prism Corridors', waves: 3 },
+  { id: 4, type: 'combat',   title: 'CHRYSANTHEMUM GARDEN',     subtitle: 'Peak · Living Mandala Courtyards', waves: 3 },
+  { id: 5, type: 'combat',   title: 'APEX GALLERY',             subtitle: 'Peak · High Dome · Final Trial', waves: 3 },
+  { id: 6, type: 'miniboss', title: 'THE KALEIDOSCOPE WARDEN',  subtitle: 'Peak · Mid-Boss Six-Vane Rose Gatekeeper', waves: 1 },
+  { id: 7, type: 'elf',      title: 'ORIGAMI BELFRY',           subtitle: 'Afterglow · Stained Belfry — Machine Elves' },
+  { id: 8, type: 'sanctum',  title: 'THE BLOOMING STILLNESS',   subtitle: 'Afterglow · Quiet Before The Observer Opens' },
+  { id: 9, type: 'boss',     title: 'THE OBSERVER’S LENS',      subtitle: 'Afterglow · Chapter II Boss · Living Cathedral Iris', waves: 1 },
 ];
 
 export function getChapterPath(chapter: 1 | 2): ChamberNode[] {

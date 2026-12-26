@@ -1210,6 +1210,7 @@ export interface ActiveRunSnapshot {
   runBuild: RunBuild;
   pendingRouteBonus: 'none' | 'heal' | 'traces' | 'relic' | 'vault';
   activeChamberRewardRelic: boolean;
+  breathChain?: number;
   savedAt: number;
 }
 
@@ -1256,6 +1257,10 @@ export function loadActiveRun(): ActiveRunSnapshot | null {
         ? p.pendingRouteBonus
         : 'none';
     const chapterIndex: 1 | 2 = p.chapterIndex === 2 ? 2 : 1;
+    const breathChain =
+      typeof p.breathChain === 'number' && Number.isFinite(p.breathChain)
+        ? Math.max(0, Math.min(3, Math.floor(p.breathChain)))
+        : 0;
     return {
       version: 1,
       chapterIndex,
@@ -1273,6 +1278,7 @@ export function loadActiveRun(): ActiveRunSnapshot | null {
       },
       pendingRouteBonus: validBonus,
       activeChamberRewardRelic: Boolean(p.activeChamberRewardRelic),
+      breathChain,
       savedAt: typeof p.savedAt === 'number' && Number.isFinite(p.savedAt) ? p.savedAt : Date.now(),
     };
   } catch {

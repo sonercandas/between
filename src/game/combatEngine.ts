@@ -1,4 +1,5 @@
 import { audio } from '../audio/synth';
+import type { DosePhase } from '../data/entities';
 import { CombatModifiers, WeaponId, getWeaponById } from '../data/roguelikeProgression';
 import { hapticPulse } from '../utils/haptics';
 import { BossVariant } from './models3d';
@@ -36,6 +37,11 @@ import {
 
 export type ChamberMode = 'combat' | 'miniboss' | 'boss' | 'sanctum' | 'calm' | 'sandbox';
 
+export interface CarryMomentum {
+  threshold: number;
+  syncMult: number;
+}
+
 export interface SandboxTargetOptions {
   armored: boolean;
   cluster: boolean;
@@ -53,6 +59,8 @@ export interface HudState {
   weaponName: string;
   freq: Frequency;
   phase: ThresholdPhase;
+  dosePhase: DosePhase;
+  breathChain: number;
   threshold: number; // 0..100
   thresholdCap: number; // 33 / 66 / 100
   dmtSealedCount: number;
@@ -83,6 +91,7 @@ export interface HudState {
 
 export interface CombatCallbacks {
   onHudUpdate: (hud: HudState) => void;
+  onChamberReadyForRelic?: () => { canChain: boolean; nextChain: number; nextRoomTitle: string } | null;
   onRelicClaimed: (stats: {
     tracesEarned: number;
     egoDeaths: number;
@@ -235,6 +244,9 @@ export class CombatEngine {
 
   // Set & Setting + Chapter + Empathogen runtime states
   private chapterIndex: 1 | 2 = 1;
+  private dosePhase: DosePhase = 'comeup';
+  private breathChain = 0;
+  private postClearGraceTimer = 0;
   private dashDrTimer = 0;
   private linkedKillRefundCd = 0;
   private dashLinkedCutUsed = false;
@@ -382,7 +394,8 @@ export class CombatEngine {
   public healPlayer(amount: number): void {
     if (!this.player) return;
     const prevHp = this.player.hp;
-    const scaled = Math.max(1, Math.round(amount * (this.mods?.healMult ?? 1)));
+    const doseHealMult = this.dosePhase === 'afterglow' ? 1.15 : 1.0;
+    const scaled = Math.max(1, Math.round(amount * (this.mods?.healMult ?? 1) * doseHealMult));
     this.player.hp = Math.min(this.player.maxHp, this.player.hp + scaled);
     const healed = Math.round(this.player.hp - prevHp);
     if (healed > 0) {
@@ -643,6 +656,52 @@ export class CombatEngine {
     this.emitHud();
   }
 
+  public debugTriggerClearWithRelic(): void {
+    this.enemies = [];
+    this.pendingSpawns = [];
+    this.bullets = [];
+    this.hazards = [];
+    this.lasers = [];
+    this.bossLaserSeqs = [];
+    this.chamberClearedFlag = true;
+    this.clearPendingKind = null;
+    this.spawnClearRelicAndChainPortal();
+    this.emitHud();
+  }
+
+  public getCarryMomentum(): CarryMomentum {
+    return {
+      threshold: this.threshold,
+      syncMult: this.syncMult,
+    };
+  }
+
+  public getFlowDebugState(): {
+    dosePhase: DosePhase;
+    breathChain: number;
+    threshold: number;
+    syncMult: number;
+    hasRelic: boolean;
+    portalIds: string[];
+    postClearGraceTimer: number;
+  } {
+    return {
+      dosePhase: this.dosePhase,
+      breathChain: this.breathChain,
+      threshold: this.threshold,
+      syncMult: this.syncMult,
+      hasRelic: this.rewardRelic !== null,
+      portalIds: this.exitPortals.map((ep) => ep.id),
+      postClearGraceTimer: this.postClearGraceTimer,
+    };
+  }
+
+  public clearBreathChain(): void {
+    this.breathChain = 0;
+    audio.setDoseCurve(this.dosePhase, 0);
+    this.emitHud();
+  }
+
   public debugSetWeapon(weaponId: WeaponId): void {
     if (!this.mods) return;
     this.mods = { ...this.mods, weapon: getWeaponById(weaponId) };
@@ -820,13 +879,18 @@ export class CombatEngine {
     loopIndex = 1,
     bonusElites = 0,
     isVault = false,
-    chapterIndex: 1 | 2 = 1
+    chapterIndex: 1 | 2 = 1,
+    flowOpts?: { dosePhase?: DosePhase; breathChain?: number; carryMomentum?: CarryMomentum | null }
   ): void {
     this.mods = mods;
     this.chapterIndex = chapterIndex;
+    this.dosePhase = flowOpts?.dosePhase ?? 'comeup';
+    this.breathChain = Math.max(0, Math.min(3, Math.floor(flowOpts?.breathChain ?? 0)));
+    this.postClearGraceTimer = 0;
     this.loopIndex = Math.max(1, loopIndex);
     audio.setLoopTier(this.loopIndex);
     audio.setChapter(this.chapterIndex);
+    audio.setDoseCurve(this.dosePhase, this.breathChain);
     this.bonusElitesChamber = Math.max(0, bonusElites);
     this.singingCubes = [];
     this.bossPatternIdx = 0;
@@ -871,9 +935,17 @@ export class CombatEngine {
       mode === 'boss' || mode === 'miniboss',
       chapterIndex
     );
-    this.threshold = 0;
-    this.phase = 'baseline';
-    this.lastSurgeTime = -10;
+    const carry = flowOpts?.carryMomentum;
+    if (carry && this.breathChain > 0 && !isQuiet) {
+      this.threshold = Math.min(mods.thresholdCap, Math.max(0, carry.threshold + 10));
+      this.syncMult = Math.min(5.0, Math.max(1.0 + this.breathChain * 0.4, carry.syncMult));
+      this.syncDecayTimer = 3.5;
+      this.lastSurgeTime = this.time;
+    } else {
+      this.threshold = 0;
+      this.phase = 'baseline';
+      this.lastSurgeTime = -10;
+    }
     this.egoHoldGrace = 0;
     this.egoReadyAnnounced = false;
     this.egoWave = null;
@@ -886,6 +958,9 @@ export class CombatEngine {
     this.prevFreq = 'lucid';
     this.flipAnim = 0;
     audio.setFrequency('lucid');
+    if (carry && this.breathChain > 0 && !isQuiet) {
+      this.syncThresholdPhase(true, true);
+    }
 
     this.enemies = [];
     this.pendingSpawns = [];
@@ -925,6 +1000,17 @@ export class CombatEngine {
         '#0b0b10',
         '#ffffff',
         0.96
+      );
+    } else if (carry && this.breathChain > 0 && !isQuiet) {
+      audio.sfxBreathChain(this.breathChain);
+      this.spawnCallout(
+        `⚡ BREATH HELD · CHAIN ×${this.breathChain}!!`,
+        this.stage.playerSpawn.x,
+        this.stage.playerSpawn.y - 72,
+        '#ff7a45',
+        '#0b0b10',
+        '#ffd500',
+        1.14
       );
     } else if (mode !== 'calm') {
       this.spawnCallout(
@@ -1927,7 +2013,8 @@ export class CombatEngine {
 
   private addThreshold(rawAmount: number): void {
     const zoneBonus = this.isPlayerInActiveZone() ? 1.15 : 1.0;
-    const gain = rawAmount * this.mods.thresholdGainMult * zoneBonus;
+    const doseGainMult = this.dosePhase === 'comeup' ? 1.2 : this.dosePhase === 'peak' ? 1.12 : 1.0;
+    const gain = rawAmount * this.mods.thresholdGainMult * zoneBonus * doseGainMult;
     const cap = this.mods.thresholdCap;
     this.threshold = Math.min(cap, this.threshold + gain);
     this.lastSurgeTime = this.time;
@@ -1963,7 +2050,9 @@ export class CombatEngine {
 
     const idleDuration = this.time - this.lastSurgeTime;
     const baseRate = idleDuration > 0.9 ? 6.5 : 1.8;
-    const decay = baseRate * this.mods.thresholdDecayMult * dt;
+    const doseDecayMult = this.dosePhase === 'peak' ? 0.72 : 1.0;
+    const graceDecayMult = this.postClearGraceTimer > 0 ? 0.35 : 1.0;
+    const decay = baseRate * this.mods.thresholdDecayMult * doseDecayMult * graceDecayMult * dt;
     this.threshold = Math.max(0, this.threshold - decay);
     if (this.threshold < 96) {
       this.egoReadyAnnounced = false;
@@ -2337,6 +2426,30 @@ export class CombatEngine {
     audio.sfxPrismSplit();
   }
 
+  private spawnClearRelicAndChainPortal(): void {
+    this.spawnBoonRelicNearPlayer('boon');
+    this.postClearGraceTimer = 4.5;
+    this.portalTriggered = false;
+    if (!this.stage || !this.player) return;
+    const info = this.callbacks.onChamberReadyForRelic?.();
+    if (!info || !info.canChain) return;
+    let pt = findNearestSolidPoint(this.stage, this.player.x - 140, this.player.y - 24);
+    if (this.rewardRelic && Math.hypot(pt.x - this.rewardRelic.x, pt.y - this.rewardRelic.y) < 110) {
+      pt = findNearestSolidPoint(this.stage, this.player.x, this.player.y + 145);
+    }
+    this.exitPortals = this.exitPortals.filter((ep) => ep.id !== 'portal_chain_breath');
+    this.exitPortals.push({
+      id: 'portal_chain_breath',
+      x: pt.x,
+      y: pt.y,
+      label: `⚡ HOLD BREATH · CHAIN ×${info.nextChain}`,
+      sublabel: `SKIP REST → ${info.nextRoomTitle} (+${info.nextChain * 16}% PURITY)`,
+      accent: '#ff2a9d',
+      charge: 0,
+    });
+    this.spawnParticles(pt.x, pt.y, '#ff2a9d', 16, 'spark');
+  }
+
   private updatePendingSpawns(dt: number): void {
     for (let i = this.pendingSpawns.length - 1; i >= 0; i--) {
       const sp = this.pendingSpawns[i];
@@ -2358,6 +2471,7 @@ export class CombatEngine {
       if (dist <= 58) {
         const claimed = this.rewardRelic;
         this.rewardRelic = null;
+        this.exitPortals = this.exitPortals.filter((ep) => ep.id !== 'portal_chain_breath');
         audio.sfxPrismSplit();
         this.spawnParticles(claimed.x, claimed.y, claimed.accent, 22, 'spark');
         this.callbacks.onRelicClaimed({
@@ -2373,9 +2487,13 @@ export class CombatEngine {
       for (const ep of this.exitPortals) {
         const dist = Math.hypot(p.x - ep.x, p.y - ep.y);
         if (dist <= 62) {
-          ep.charge = Math.min(1, ep.charge + rawDt * 2.6);
+          const chargeRate = ep.id === 'portal_chain_breath' ? 3.4 : 2.6;
+          ep.charge = Math.min(1, ep.charge + rawDt * chargeRate);
           if (ep.charge >= 1) {
             this.portalTriggered = true;
+            if (ep.id === 'portal_chain_breath') {
+              this.rewardRelic = null;
+            }
             audio.sfxPhaseFlip('hyperspace');
             this.spawnParticles(ep.x, ep.y, ep.accent, 24, 'spark');
             this.callbacks.onPortalEntered(ep.id);
@@ -2470,13 +2588,20 @@ export class CombatEngine {
     }
 
     // Continuous Threshold Surge cooldown decay
+    if (this.postClearGraceTimer > 0) {
+      this.postClearGraceTimer = Math.max(0, this.postClearGraceTimer - rawDt);
+    }
     this.updateThresholdDecay(dt);
 
-    // Sync multiplier decay
+    // Sync multiplier decay (floored at 1.0 + breathChain * 0.4 while holding breath)
+    const syncFloor = this.breathChain > 0 ? Math.min(5.0, 1.0 + this.breathChain * 0.4) : 1.0;
     if (this.syncDecayTimer > 0) {
       this.syncDecayTimer -= rawDt;
-    } else if (this.syncMult > 1.0) {
-      this.syncMult = Math.max(1.0, this.syncMult - rawDt * 0.42);
+    } else if (this.syncMult > syncFloor) {
+      this.syncMult = Math.max(syncFloor, this.syncMult - rawDt * 0.42);
+    }
+    if (this.syncMult < syncFloor) {
+      this.syncMult = syncFloor;
     }
     if (this.isPlayerInActiveZone()) {
       this.syncMult = Math.min(5.0, this.syncMult + dt * 0.14);
@@ -2643,7 +2768,7 @@ export class CombatEngine {
             egoDeaths: this.egoDeathsChamber,
           });
         } else {
-          this.spawnBoonRelicNearPlayer('boon');
+          this.spawnClearRelicAndChainPortal();
         }
       }
     }
@@ -3033,10 +3158,14 @@ export class CombatEngine {
 
           const phaseCritBonus =
             this.phase === 'breakthrough' ? 0.22 : this.phase === 'crossing' ? 0.12 : 0;
+          const doseCritBonus = this.dosePhase === 'afterglow' ? 0.08 : 0;
           const clockCrit = this.mods.hasTickingClock && this.isClockBeatWindow();
           const rollCrit =
             Math.random() <
-            this.mods.critChance + phaseCritBonus + (isLinked ? this.mods.slashLinkedCritBonus : 0);
+            this.mods.critChance +
+              phaseCritBonus +
+              doseCritBonus +
+              (isLinked ? this.mods.slashLinkedCritBonus : 0);
           const isCrit = isFinisher || res.sweetSpot || clockCrit || rollCrit;
           const finMult = isFinisher
             ? weapon.finisherMult * (1 + this.mods.mantisScalpelRank * 0.25)
@@ -3226,8 +3355,17 @@ export class CombatEngine {
   private updateEnemies(dt: number): void {
     const p = this.player;
     const isBreak = this.phase === 'breakthrough';
-    const baseSpdMult = (isBreak ? 1.24 : this.phase === 'crossing' ? 1.04 : 0.88) * this.mods.enemySpeedMult;
-    const baseCdMult = (isBreak ? 1.24 : this.phase === 'crossing' ? 1.04 : 0.9) * this.mods.enemySpeedMult;
+    const doseSpdMult =
+      (this.dosePhase === 'comeup' ? 0.92 : this.dosePhase === 'peak' ? 1.1 : 1.0) *
+      (1 + this.breathChain * 0.06);
+    const baseSpdMult =
+      (isBreak ? 1.24 : this.phase === 'crossing' ? 1.04 : 0.88) *
+      this.mods.enemySpeedMult *
+      doseSpdMult;
+    const baseCdMult =
+      (isBreak ? 1.24 : this.phase === 'crossing' ? 1.04 : 0.9) *
+      this.mods.enemySpeedMult *
+      doseSpdMult;
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -4364,7 +4502,8 @@ export class CombatEngine {
             b.hitIds.add(e.id);
             const phaseCritBonus =
               this.phase === 'breakthrough' ? 0.22 : this.phase === 'crossing' ? 0.12 : 0;
-            const rollCrit = Math.random() < this.mods.critChance + phaseCritBonus;
+            const doseCritBonus = this.dosePhase === 'afterglow' ? 0.08 : 0;
+            const rollCrit = Math.random() < this.mods.critChance + phaseCritBonus + doseCritBonus;
             const isCrit = !!b.isPrismRay || rollCrit;
             const fixationBonus =
               this.mods.hasHyperFixation && this.fixationHits >= 3 && this.fixationTargetId === e.id
@@ -4971,11 +5110,15 @@ export class CombatEngine {
       }
       this.shakeMag = Math.max(this.shakeMag, e.kind === 'boss' ? 18 : e.isElite ? 11 : 7);
       const phaseTraceMult = this.phase === 'breakthrough' ? 1.5 : 1.0;
+      const doseTraceMult = this.dosePhase === 'peak' ? 1.18 : 1.0;
+      const chainTraceMult = 1 + this.breathChain * 0.25;
       const loopTraceMult = 1 + (this.loopIndex - 1) * 0.35;
       this.tracesEarnedChamber += Math.round(
         (e.kind === 'boss' ? 35 : e.isElite ? 10 : 4) *
           this.mods.traceDropMult *
           phaseTraceMult *
+          doseTraceMult *
+          chainTraceMult *
           loopTraceMult
       );
       this.spawnParticles(e.x, e.y, '#0b0b10', 10, 'splat');
@@ -5274,6 +5417,8 @@ export class CombatEngine {
       weaponName: this.mods.weapon.name,
       freq: this.freq,
       phase: this.phase,
+      dosePhase: this.dosePhase,
+      breathChain: this.breathChain,
       threshold: this.threshold,
       thresholdCap: this.mods.thresholdCap,
       dmtSealedCount: this.mods.dmtSealedCount,
@@ -5376,6 +5521,8 @@ export class CombatEngine {
       flipDir: this.flipDir,
       threshold: this.threshold,
       phase: this.phase,
+      dosePhase: this.dosePhase,
+      breathChain: this.breathChain,
       weaponId: this.mods.weapon.id,
       egoWave: this.egoWave,
       pendingSpawns: renderSpawns,

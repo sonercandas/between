@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { DosePhase } from '../data/entities';
 import {
   Frequency,
   PlatformRect,
@@ -289,6 +290,8 @@ export interface RenderSnapshot {
   dmgNumbers?: RenderDamageNumber[];
   playerHurtFlash?: number;
   chapterIndex?: 1 | 2;
+  dosePhase?: DosePhase;
+  breathChain?: number;
 }
 
 interface BridgeVisual {
@@ -1554,7 +1557,10 @@ export class GraphicRenderer {
     this.viewH = h;
     const aspect = w / Math.max(1, h);
     // Zoomed-in Hades framing (~700 vertical world span on a 2200x1350 stage -> smooth panning!)
-    const frustumHalfH = 295;
+    const isPeak = snap.dosePhase === 'peak';
+    const breatheAmp = isPeak ? 0.008 : 0.003;
+    const breatheFreq = isPeak ? 2.1 : 1.15;
+    const frustumHalfH = 295 * (1 + Math.sin(snap.time * breatheFreq) * breatheAmp);
     this.camera.left = -frustumHalfH * aspect;
     this.camera.right = frustumHalfH * aspect;
     this.camera.top = frustumHalfH;
@@ -1879,12 +1885,15 @@ export class GraphicRenderer {
 
     // Smoothly cross-fade sky, fog, and lighting:
     // Baseline (Waiting Room teal) -> Crossing (Chrysanthemum blooming) -> Breakthrough (Jewel-indigo & Cathedral Gold!)
-    const targetBlend =
+    const rawTargetBlend =
       snap.phase === 'breakthrough'
         ? 1.0
         : snap.phase === 'crossing'
         ? 0.28 + Math.max(0, Math.min(1, (snap.threshold - 35) / 40)) * 0.48
         : 0.0;
+    const doseFloor =
+      snap.dosePhase === 'peak' ? 0.26 : snap.dosePhase === 'afterglow' ? 0.12 : 0.0;
+    const targetBlend = Math.max(doseFloor, rawTargetBlend);
     const blendStep = 1 - Math.exp(-dt * 2.4);
     this.hyperBlend += (targetBlend - this.hyperBlend) * blendStep;
     const hb = this.hyperBlend;
@@ -2967,7 +2976,7 @@ export class GraphicRenderer {
     }
     for (const ep of snap.exitPortals) {
       this.drawWorldPlaque(ctx, w, h, ep.x, 146, ep.y, ep.label, ep.sublabel, ep.accent, ep.charge);
-      drawEdgePointer(ep.x, ep.y, 146, '→ GATE', ep.accent);
+      drawEdgePointer(ep.x, ep.y, 146, ep.id === 'portal_chain_breath' ? '⚡ CHAIN' : '→ GATE', ep.accent);
     }
 
     // 1C. Empathogen Bond Tethers & Pulsing Coral ♥ Halo Badges
@@ -3257,6 +3266,26 @@ export class GraphicRenderer {
       grad.addColorStop(1, `rgba(255, 22, 84, ${(0.34 * danger).toFixed(3)})`);
       ctx.save();
       ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+    const chain = snap.breathChain ?? 0;
+    if (chain > 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(snap.time * (3.2 + chain * 1.1));
+      const alpha = (0.04 + chain * 0.025 + pulse * 0.045);
+      const capped = Math.min(0.16, alpha);
+      const cGrad = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.5,
+        Math.min(w, h) * 0.34,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.72
+      );
+      cGrad.addColorStop(0, 'rgba(255, 178, 84, 0)');
+      cGrad.addColorStop(1, `rgba(255, 122, 69, ${capped.toFixed(3)})`);
+      ctx.save();
+      ctx.fillStyle = cGrad;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }

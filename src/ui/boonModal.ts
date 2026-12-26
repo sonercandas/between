@@ -30,6 +30,7 @@ export interface CompoundDraftOptions {
   title?: string;
   subtitle?: string;
   familyBias?: CompoundFamily;
+  purityBonus?: number;
   onPick: (offer: CompoundOffer) => void;
   onSalvage?: (tracesGained: number, healHp: number) => void;
 }
@@ -164,6 +165,7 @@ export function openBoonModal(opts: CompoundDraftOptions): void {
   const overlay = ensureBoonOverlay();
   const title = opts.title ?? 'ATTACH A COMPOUND';
   const subtitle = opts.subtitle ?? 'SLOT INTO AN ACTION ORGAN · MIX FAMILIES FOR REACTIONS · LEAVE SLOTS EMPTY FOR STRONGER DMT';
+  const purity = Math.max(0, Math.min(3, Math.floor(opts.purityBonus ?? 0)));
   let choices = rollCompoundOffers(opts.build, 3, opts.familyBias);
 
   const render = () => {
@@ -172,8 +174,12 @@ export function openBoonModal(opts: CompoundDraftOptions): void {
         ? `<button type="button" class="prog-btn prog-btn-reroll" id="boon-reroll-btn">REROLL (${opts.build.rerollsLeft})</button>`
         : '';
     const salvageBtnHtml = opts.onSalvage
-      ? `<button type="button" class="prog-btn" id="boon-salvage-btn">SALVAGE (+20◈ · +10 HP)</button>`
+      ? `<button type="button" class="prog-btn" id="boon-salvage-btn">SALVAGE (+${20 + purity * 35}◈ · +${10 + purity * 8} HP)</button>`
       : '';
+    const exhaleBannerHtml =
+      purity > 0
+        ? `<div class="boon-exhale-banner">⚡ BREATH EXHALED · CHAIN ×${purity} PURITY (+${purity * 16}% ORGAN POWER · +${purity * 35}◈ · +${purity * 8} HP)</div>`
+        : '';
 
     const cardsHtml = choices
       .map((offer, idx) => {
@@ -198,6 +204,10 @@ export function openBoonModal(opts: CompoundDraftOptions): void {
             ? `<div style="margin-top:6px;padding:4px 6px;background:rgba(255,213,79,0.16);border:1.5px solid ${newRx[0].accent};font-size:10px;font-weight:900;color:${newRx[0].accent};">
                 ⚡ TRIGGERS ${escHtml(newRx.map((r) => r.name).join(' + '))}!!
               </div>`
+            : '';
+        const purityTagHtml =
+          purity > 0
+            ? `<span class="boon-purity-tag">+${purity * 16}% PURE</span>`
             : '';
 
         return `
@@ -225,6 +235,7 @@ export function openBoonModal(opts: CompoundDraftOptions): void {
                       ? 'DISTILL OVERFLOW'
                       : `SLOT ${orgState.slots.length + 1} / ${MAX_ORGAN_SLOTS}`
                 }</span>
+                ${purityTagHtml}
               </div>
 
               <p class="boon-summary">${escHtml(effect.summary)}</p>
@@ -237,7 +248,7 @@ export function openBoonModal(opts: CompoundDraftOptions): void {
             </div>
 
             <div class="boon-card-foot">
-              <span class="boon-cta">ATTACH TO ${organDef.shortName} ▸</span>
+              <span class="boon-cta">${purity > 0 ? 'ATTACH PURE DOSE ▸' : `ATTACH TO ${organDef.shortName} ▸`}</span>
             </div>
           </button>
         `;
@@ -259,6 +270,7 @@ export function openBoonModal(opts: CompoundDraftOptions): void {
           </div>
         </div>
 
+        ${exhaleBannerHtml}
         ${renderOrganSummaryBar(opts.build)}
 
         <div class="boon-cards-grid">
