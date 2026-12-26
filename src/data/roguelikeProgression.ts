@@ -1,4 +1,4 @@
-export type CompoundFamily = 'psychedelic' | 'dissociative' | 'stimulant';
+export type CompoundFamily = 'psychedelic' | 'dissociative' | 'stimulant' | 'empathogen';
 export type PatronId = CompoundFamily | 'dmt';
 
 export type OrganId = 'slash' | 'cast' | 'dash';
@@ -71,6 +71,13 @@ export const PATRON_META: Record<
     accent: '#c6ff00',
     secondary: '#ffffff',
   },
+  empathogen: {
+    label: 'EMPATHOGEN',
+    shortLabel: 'EMPATH',
+    symbol: '♥',
+    accent: '#ff7a45',
+    secondary: '#ffd2b8',
+  },
   dmt: {
     label: 'DMT',
     shortLabel: 'DMT',
@@ -123,6 +130,17 @@ export const COMPOUND_EFFECTS: Record<OrganId, Record<CompoundFamily, CompoundOr
         'OVERDOSE: +56% Slash dmg, +9 Surge & +20% speed',
       ],
     },
+    empathogen: {
+      family: 'empathogen',
+      organ: 'slash',
+      name: 'BOND · HARMONIC DRAIN',
+      summary: 'Empathogen (Bond): finisher Links nearby foes; hitting Linked foes drains HP & boosts dmg.',
+      stackDetails: [
+        'Finisher Links foes (165px, 5s); +2 HP per swing vs Linked',
+        '+3 HP drain, +15% dmg vs Linked & +16% Slash dmg',
+        'OVERDOSE: +5 HP drain, +30% vs Linked & +34% Slash dmg',
+      ],
+    },
   },
   cast: {
     psychedelic: {
@@ -156,6 +174,17 @@ export const COMPOUND_EFFECTS: Record<OrganId, Record<CompoundFamily, CompoundOr
         '2-round rapid gun burst & +12% Cast dmg',
         '3-round rapid gun burst & +24% Cast dmg',
         'OVERDOSE: 4-round rapid gun burst & +46% Cast dmg',
+      ],
+    },
+    empathogen: {
+      family: 'empathogen',
+      organ: 'cast',
+      name: 'BOND · EMPATHY LINK',
+      summary: 'Empathogen (Bond): Cast & Prisms tag hit + nearby foes — all Linked foes share damage!',
+      stackDetails: [
+        'Tags 190px (6s): 32% shared dmg + Empathy Prism (4 foes)',
+        'Tags 250px (7.5s): 48% shared dmg + 18% Cast dmg (5 foes)',
+        'OVERDOSE: 320px (9s): 68% shared dmg + 38% Cast dmg (6 foes)',
       ],
     },
   },
@@ -193,10 +222,29 @@ export const COMPOUND_EFFECTS: Record<OrganId, Record<CompoundFamily, CompoundOr
         'OVERDOSE: -34% Dash cooldown & +32% move speed',
       ],
     },
+    empathogen: {
+      family: 'empathogen',
+      organ: 'dash',
+      name: 'BOND · SHARED PULSE',
+      summary: 'Empathogen (Bond): Dashing Links nearby foes and grants brief damage reduction.',
+      stackDetails: [
+        'Links foes (135px, 5.5s) & 12% dmg reduction (1.8s)',
+        '175px Link, 20% dmg reduction & +6 HP Phase Dodge heal',
+        'OVERDOSE: 220px Link, 28% DR & +10 HP Phase Dodge heal',
+      ],
+    },
   },
 };
 
-export type ReactionKey = 'psy_dis' | 'psy_stim' | 'dis_stim' | 'tri_mix' | 'overdose';
+export type ReactionKey =
+  | 'psy_dis'
+  | 'psy_stim'
+  | 'dis_stim'
+  | 'psy_emp'
+  | 'dis_emp'
+  | 'stim_emp'
+  | 'tri_mix'
+  | 'overdose';
 
 export interface ChemicalReactionDef {
   id: string;
@@ -346,6 +394,90 @@ export const CHEMICAL_REACTIONS: ChemicalReactionDef[] = [
     name: 'PURE OVERDOSE',
     desc: '3× pure Compound stack: +25% bonus Dash trail/speed & -8% CD.',
     accent: '#ff2a9d',
+  },
+  // EMPATHOGEN reactions (SLASH)
+  {
+    id: 'slash_psy_emp',
+    organ: 'slash',
+    key: 'psy_emp',
+    families: ['psychedelic', 'empathogen'],
+    name: 'EGO MERGE',
+    desc: 'Shared Bloom: finishers detonate coral Empathy Novas (65 dmg) on every Linked foe.',
+    accent: '#ff7a45',
+  },
+  {
+    id: 'slash_dis_emp',
+    organ: 'slash',
+    key: 'dis_emp',
+    families: ['dissociative', 'empathogen'],
+    name: 'PHANTOM BOND',
+    desc: 'Shatter Link: +18% Crit chance & +35% armor shred vs Linked foes.',
+    accent: '#7ef9ff',
+  },
+  {
+    id: 'slash_stim_emp',
+    organ: 'slash',
+    key: 'stim_emp',
+    families: ['stimulant', 'empathogen'],
+    name: 'HEARTBEAT RUSH',
+    desc: 'Pulse Harvest: killing a Linked foe grants +8 Surge & +4 HP.',
+    accent: '#ffba52',
+  },
+  // EMPATHOGEN reactions (CAST)
+  {
+    id: 'cast_psy_emp',
+    organ: 'cast',
+    key: 'psy_emp',
+    families: ['psychedelic', 'empathogen'],
+    name: 'HIVEMIND PRISM',
+    desc: 'All-Link Prism: crystals tag EVERY foe within 420px & +1 Prism Split rank!',
+    accent: '#ff66a3',
+  },
+  {
+    id: 'cast_dis_emp',
+    organ: 'cast',
+    key: 'dis_emp',
+    families: ['dissociative', 'empathogen'],
+    name: 'SYMPATHETIC WELL',
+    desc: 'Empathy Tether: Linked foes are slowed 30% & share +18% bonus sympathetic dmg.',
+    accent: '#4de8ff',
+  },
+  {
+    id: 'cast_stim_emp',
+    organ: 'cast',
+    key: 'stim_emp',
+    families: ['stimulant', 'empathogen'],
+    name: 'CHAIN RESONANCE',
+    desc: 'Kinetic Share: killing a Linked foe refunds +1 Cast charge (1.2s CD) & +15% Cast dmg.',
+    accent: '#ffd54f',
+  },
+  // EMPATHOGEN reactions (DASH)
+  {
+    id: 'dash_psy_emp',
+    organ: 'dash',
+    key: 'psy_emp',
+    families: ['psychedelic', 'empathogen'],
+    name: 'AFTERGLOW',
+    desc: 'Warm Wake: Dash arrival pulses a coral Empathy ring (55 dmg) that Links nearby foes.',
+    accent: '#ff7a45',
+  },
+  {
+    id: 'dash_dis_emp',
+    organ: 'dash',
+    key: 'dis_emp',
+    families: ['dissociative', 'empathogen'],
+    name: 'COLLECTIVE DRIFT',
+    desc: 'Shared Dodge: Perfect Phase Dodge Links & slows every foe within 280px.',
+    accent: '#6cf2ff',
+  },
+  {
+    id: 'dash_stim_emp',
+    organ: 'dash',
+    key: 'stim_emp',
+    families: ['stimulant', 'empathogen'],
+    name: 'PULSE SYNC',
+    desc: 'Bond Momentum: passing near a Linked foe refunds 25% Dash cooldown.',
+    accent: '#c6ff00',
   },
 ];
 
@@ -816,6 +948,27 @@ export interface CombatModifiers {
   dashBlinkGap: boolean;
   dashOriginDecoyDamage: number;
   dashArrivalNovaDamage: number;
+  // Empathogen (Bond / Shared Damage) modifiers
+  castEmpathyRadius: number;
+  castEmpathyDuration: number;
+  castEmpathyShare: number;
+  castEmpathyPrismTargets: number;
+  castEmpathySlow: boolean;
+  castLinkedKillRefund: boolean;
+  castHivemindRadius: number;
+  slashEmpathyLinkRadius: number;
+  slashEmpathyHeal: number;
+  slashLinkedDmgMult: number;
+  slashLinkedCritBonus: number;
+  slashLinkedArmorShred: number;
+  slashLinkedKillSurge: number;
+  slashEmpathyNovaDmg: number;
+  dashEmpathyRadius: number;
+  dashEmpathyDr: number;
+  dashEmpathyDodgeHeal: number;
+  dashAfterglowDmg: number;
+  dashDodgeLinkRadius: number;
+  dashLinkedCdCut: boolean;
   armorShredMult: number;
   staggerBonusMult: number;
   breakthroughShards: number;
@@ -1046,6 +1199,7 @@ export function saveMetaSave(save: MetaSave): void {
 
 export interface ActiveRunSnapshot {
   version: 1;
+  chapterIndex?: 1 | 2;
   loopIndex: number;
   pathIndex: number;
   runSeed: number;
@@ -1088,6 +1242,12 @@ export function loadActiveRun(): ActiveRunSnapshot | null {
     }
     const organs = p.runBuild.organs;
     if (!organs.slash || !organs.cast || !organs.dash) return null;
+    const isValidFam = (v: unknown): v is CompoundFamily =>
+      v === 'psychedelic' || v === 'dissociative' || v === 'stimulant' || v === 'empathogen';
+    for (const oid of ORGAN_IDS) {
+      if (!Array.isArray(organs[oid].slots)) organs[oid].slots = [];
+      organs[oid].slots = organs[oid].slots.filter(isValidFam).slice(0, MAX_ORGAN_SLOTS);
+    }
     const validBonus =
       p.pendingRouteBonus === 'heal' ||
       p.pendingRouteBonus === 'traces' ||
@@ -1095,8 +1255,10 @@ export function loadActiveRun(): ActiveRunSnapshot | null {
       p.pendingRouteBonus === 'vault'
         ? p.pendingRouteBonus
         : 'none';
+    const chapterIndex: 1 | 2 = p.chapterIndex === 2 ? 2 : 1;
     return {
       version: 1,
+      chapterIndex,
       loopIndex: Math.floor(p.loopIndex),
       pathIndex: Math.floor(p.pathIndex),
       runSeed: p.runSeed >>> 0,
@@ -1182,7 +1344,8 @@ export function getOrganReactions(organId: OrganId, org: OrganState): ChemicalRe
   const hasPsy = org.slots.includes('psychedelic');
   const hasDis = org.slots.includes('dissociative');
   const hasStim = org.slots.includes('stimulant');
-  const isTriMix = hasPsy && hasDis && hasStim;
+  const hasEmp = org.slots.includes('empathogen');
+  const isTriMix = new Set(org.slots).size >= 3;
   const isOverdose =
     org.slots.length === MAX_ORGAN_SLOTS &&
     org.slots[0] === org.slots[1] &&
@@ -1200,6 +1363,9 @@ export function getOrganReactions(organId: OrganId, org: OrganState): ChemicalRe
       if (r.key === 'psy_dis' && hasPsy && hasDis) out.push(r);
       else if (r.key === 'psy_stim' && hasPsy && hasStim) out.push(r);
       else if (r.key === 'dis_stim' && hasDis && hasStim) out.push(r);
+      else if (r.key === 'psy_emp' && hasPsy && hasEmp) out.push(r);
+      else if (r.key === 'dis_emp' && hasDis && hasEmp) out.push(r);
+      else if (r.key === 'stim_emp' && hasStim && hasEmp) out.push(r);
     }
   }
   return out;
@@ -1268,7 +1434,7 @@ export function attachSetSettingItem(build: RunBuild, itemId: SetSettingId): boo
   return true;
 }
 
-const ALL_FAMILIES: CompoundFamily[] = ['psychedelic', 'dissociative', 'stimulant'];
+const ALL_FAMILIES: CompoundFamily[] = ['psychedelic', 'dissociative', 'stimulant', 'empathogen'];
 
 /**
  * Roll 3 organ-bound Compound offers across unsealed organs so starving an organ
@@ -1366,16 +1532,19 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
   const sPsy = countFamilyInOrgan(slashOrg, 'psychedelic');
   const sDis = countFamilyInOrgan(slashOrg, 'dissociative');
   const sStim = countFamilyInOrgan(slashOrg, 'stimulant');
+  const sEmp = countFamilyInOrgan(slashOrg, 'empathogen');
   const sPot = 1 + slashOrg.potencyBonus * 0.16;
 
   const cPsy = countFamilyInOrgan(castOrg, 'psychedelic');
   const cDis = countFamilyInOrgan(castOrg, 'dissociative');
   const cStim = countFamilyInOrgan(castOrg, 'stimulant');
+  const cEmp = countFamilyInOrgan(castOrg, 'empathogen');
   const cPot = 1 + castOrg.potencyBonus * 0.16;
 
   const dPsy = countFamilyInOrgan(dashOrg, 'psychedelic');
   const dDis = countFamilyInOrgan(dashOrg, 'dissociative');
   const dStim = countFamilyInOrgan(dashOrg, 'stimulant');
+  const dEmp = countFamilyInOrgan(dashOrg, 'empathogen');
   const dPot = 1 + dashOrg.potencyBonus * 0.16;
 
   const activeReactions = getAllActiveReactions(build);
@@ -1473,6 +1642,7 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
         kineticRank * 0.12 +
         [0, 0, 0.16, 0.38][sPsy] * incensePsyMult +
         [0, 0.16, 0.32, 0.56][sStim] +
+        [0, 0, 0.16, 0.34][sEmp] +
         (hasR('slash_psy_stim') ? 0.22 : 0) +
         (hasR('slash_tri_mix') ? 0.28 : 0) +
         (hasR('slash_overdose') ? 0.25 : 0) +
@@ -1528,7 +1698,9 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
         kineticRank * 0.12 +
         [0, 0.12, 0.24, 0.46][cStim] +
         [0, 0, 0.22, 0.5][cDis] +
+        [0, 0, 0.18, 0.38][cEmp] +
         (hasR('cast_dis_stim') ? 0.38 : 0) +
+        (hasR('cast_stim_emp') ? 0.15 : 0) +
         (hasR('cast_tri_mix') ? 0.28 : 0) +
         (hasR('cast_overdose') ? 0.25 : 0) +
         elfOrigamiRank * 0.22 +
@@ -1555,6 +1727,7 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
     4,
     (castDmtTier ? castDmtTier.tier : 0) +
       (hasR('cast_psy_dis') ? 1 : 0) +
+      (hasR('cast_psy_emp') ? 1 : 0) +
       (hasR('cast_tri_mix') ? 1 : 0)
   );
   const crystalNovaRank = Math.min(3, cPsy);
@@ -1615,6 +1788,35 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
       (hasR('dash_tri_mix') ? 75 : 0)) *
       dashResMult
   );
+
+  // EMPATHOGEN (Bond / Shared Sympathetic Damage)
+  const castEmpathyRadius = [0, 190, 250, 320][cEmp];
+  const castEmpathyDuration = [0, 6.0, 7.5, 9.0][cEmp];
+  const castEmpathyShare = Number(
+    (
+      [0, 0.32, 0.48, 0.68][cEmp] +
+      (hasR('cast_dis_emp') ? 0.18 : 0)
+    ).toFixed(3)
+  );
+  const castEmpathyPrismTargets = cEmp; // Base 3 + 1/2/3 => 4/5/6 foes!
+  const castEmpathySlow = hasR('cast_dis_emp');
+  const castLinkedKillRefund = hasR('cast_stim_emp');
+  const castHivemindRadius = hasR('cast_psy_emp') ? 420 : 0;
+
+  const slashEmpathyLinkRadius = sEmp > 0 ? 165 : 0;
+  const slashEmpathyHeal = [0, 2, 3, 5][sEmp];
+  const slashLinkedDmgMult = Number((1.0 + [0, 0, 0.15, 0.3][sEmp]).toFixed(3));
+  const slashLinkedCritBonus = hasR('slash_dis_emp') ? 0.18 : 0;
+  const slashLinkedArmorShred = hasR('slash_dis_emp') ? 0.35 : 0;
+  const slashLinkedKillSurge = hasR('slash_stim_emp') ? 8 : 0;
+  const slashEmpathyNovaDmg = hasR('slash_psy_emp') ? Math.round(65 * sPot * slashResMult) : 0;
+
+  const dashEmpathyRadius = [0, 135, 175, 220][dEmp];
+  const dashEmpathyDr = [0, 0.12, 0.2, 0.28][dEmp];
+  const dashEmpathyDodgeHeal = [0, 0, 6, 10][dEmp];
+  const dashAfterglowDmg = hasR('dash_psy_emp') ? Math.round(55 * dPot * dashResMult) : 0;
+  const dashDodgeLinkRadius = hasR('dash_dis_emp') ? 280 : 0;
+  const dashLinkedCdCut = hasR('dash_stim_emp');
 
   const armorShredMult = Number(
     (
@@ -1693,6 +1895,26 @@ export function computeCombatModifiers(build: RunBuild, meta: MetaSave): CombatM
     dashBlinkGap,
     dashOriginDecoyDamage,
     dashArrivalNovaDamage,
+    castEmpathyRadius,
+    castEmpathyDuration,
+    castEmpathyShare,
+    castEmpathyPrismTargets,
+    castEmpathySlow,
+    castLinkedKillRefund,
+    castHivemindRadius,
+    slashEmpathyLinkRadius,
+    slashEmpathyHeal,
+    slashLinkedDmgMult,
+    slashLinkedCritBonus,
+    slashLinkedArmorShred,
+    slashLinkedKillSurge,
+    slashEmpathyNovaDmg,
+    dashEmpathyRadius,
+    dashEmpathyDr,
+    dashEmpathyDodgeHeal,
+    dashAfterglowDmg,
+    dashDodgeLinkRadius,
+    dashLinkedCdCut,
     armorShredMult,
     staggerBonusMult,
     breakthroughShards,

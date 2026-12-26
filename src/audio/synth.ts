@@ -77,6 +77,59 @@ const PROGRESSION_8_BARS: ChordBar[] = [
   },
 ];
 
+// Chapter II: Luminous Cathedral E-minor / Lydian stained-glass progression
+// (Em9 -> Cmaj7#11 -> Gmaj9 -> Bm7 -> Am9 -> F#m7b5 -> Cmaj9 -> B7sus4)
+const PROGRESSION_CH2_BARS: ChordBar[] = [
+  {
+    root: 82.41, // E2
+    pad: [164.81, 196.0, 246.94, 293.66, 369.99],
+    arp: [329.63, 392.0, 493.88, 587.33, 739.99, 587.33, 493.88, 392.0],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    root: 65.41, // C2
+    pad: [130.81, 164.81, 246.94, 293.66, 369.99], // Cmaj7#11
+    arp: [261.63, 329.63, 493.88, 739.99, 659.25, 493.88, 392.0, 329.63],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    root: 49.0, // G1
+    pad: [146.83, 196.0, 246.94, 369.99],
+    arp: [293.66, 392.0, 493.88, 587.33, 739.99, 587.33, 493.88, 369.99],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    root: 61.74, // B1
+    pad: [123.47, 146.83, 220.0, 293.66],
+    arp: [246.94, 293.66, 369.99, 440.0, 587.33, 493.88, 440.0, 369.99],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    root: 55.0, // A1
+    pad: [110.0, 164.81, 196.0, 246.94],
+    arp: [220.0, 261.63, 329.63, 493.88, 659.25, 493.88, 392.0, 329.63],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    root: 46.25, // F#1
+    pad: [138.59, 164.81, 220.0, 261.63],
+    arp: [261.63, 329.63, 369.99, 440.0, 587.33, 493.88, 440.0, 329.63],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    root: 65.41, // C2
+    pad: [130.81, 196.0, 246.94, 293.66],
+    arp: [261.63, 392.0, 493.88, 587.33, 739.99, 587.33, 493.88, 392.0],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    root: 61.74, // B1
+    pad: [123.47, 164.81, 185.0, 220.0],
+    arp: [246.94, 329.63, 369.99, 440.0, 493.88, 440.0, 369.99, 329.63],
+    lead: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+];
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterComp: DynamicsCompressorNode | null = null;
@@ -116,6 +169,8 @@ export class AudioEngine {
   // Sequencer & atmosphere state
   private muted = false;
   private appHidden = false;
+  private chapterTier: 1 | 2 = 1;
+  private lastEmpathySfxMs = 0;
   private schedulerTimer: number | null = null;
   private nextStepTime = 0;
   private step = 0;
@@ -629,10 +684,11 @@ export class AudioEngine {
   private scheduleStep(s: number, time: number) {
     if (!this.ctx) return;
     const totalBar = Math.floor(s / 16);
-    const barIdx = totalBar % PROGRESSION_8_BARS.length;
+    const prog = this.chapterTier === 2 ? PROGRESSION_CH2_BARS : PROGRESSION_8_BARS;
+    const barIdx = totalBar % prog.length;
     const isPhraseB = totalBar >= 8;
     const barStep = s % 16;
-    const bar = PROGRESSION_8_BARS[barIdx];
+    const bar = prog[barIdx];
     const pitchShift = this.slowMoAmt > 0.1 ? 1 - this.slowMoAmt * 0.14 : 1.0;
 
     // 1. Lush warm pad chords (identical harmonic bed across Title, Explore, and Combat!)
@@ -2128,6 +2184,20 @@ export class AudioEngine {
     this.voiceTone(73.42, 0.9, 'sawtooth', 0.18, 65.41, 0.7, 0, -0.2);
     this.voiceTone(146.83, 0.85, 'triangle', 0.18, 130.81, 0.7, 0.03, 0.2);
     this.voiceTone(587.33, 0.6, 'sine', 0.12, 880, 0.8, 0.08, 0);
+  }
+
+  public setChapter(ch: 1 | 2): void {
+    this.chapterTier = ch;
+  }
+
+  public sfxEmpathyLink(): void {
+    if (this.muted || !this.ctx) return;
+    const now = performance.now();
+    if (now - this.lastEmpathySfxMs < 90) return;
+    this.lastEmpathySfxMs = now;
+    // Warm coral harmonic fifth shimmer
+    this.voiceTone(392.0, 0.22, 'sine', 0.09, 440.0, 0.65, 0, -0.18);
+    this.voiceTone(587.33, 0.26, 'triangle', 0.06, 659.25, 0.72, 0.02, 0.18);
   }
 }
 

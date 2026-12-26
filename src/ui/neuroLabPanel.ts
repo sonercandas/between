@@ -180,6 +180,7 @@ export function createNeuroLabPanel(callbacks: NeuroLabCallbacks): NeuroLabContr
             <button type="button" class="nlab-add-btn psych" data-action="add-comp" data-organ="${organId}" data-fam="psychedelic" ${org.dmtSeal ? 'disabled' : ''}>+ PSYCH</button>
             <button type="button" class="nlab-add-btn disso" data-action="add-comp" data-organ="${organId}" data-fam="dissociative" ${org.dmtSeal ? 'disabled' : ''}>+ DISSO</button>
             <button type="button" class="nlab-add-btn stim" data-action="add-comp" data-organ="${organId}" data-fam="stimulant" ${org.dmtSeal ? 'disabled' : ''}>+ STIM</button>
+            <button type="button" class="nlab-add-btn empath" data-action="add-comp" data-organ="${organId}" data-fam="empathogen" ${org.dmtSeal ? 'disabled' : ''}>+ EMPATH</button>
             <button type="button" class="nlab-add-btn dmt" data-action="seal-dmt" data-organ="${organId}" ${org.dmtSeal ? 'disabled' : ''} title="${esc(sealPreview)}">✦ DMT (${emptyCount}E)</button>
           </div>
           ${rxHtml}

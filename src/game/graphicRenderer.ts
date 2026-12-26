@@ -12,6 +12,7 @@ import {
 } from './stageGenerator';
 import {
   EnemyKind,
+  BossVariant,
   EnemyRig3D,
   HeroRig3D,
   HeroWeaponKind,
@@ -28,6 +29,7 @@ import {
   createResonantArchway3D,
   createResonantCanister3D,
   createSpecimenColumn3D,
+  createStainedArchway3D,
   setGroupHitFlash,
 } from './models3d';
 
@@ -65,6 +67,7 @@ export interface RenderEnemy {
   vy: number;
   r: number;
   hp: number;
+  displayHp?: number;
   maxHp: number;
   armor: number;
   maxArmor: number;
@@ -78,6 +81,8 @@ export interface RenderEnemy {
   phase: number;
   bossStage?: number;
   isMiniboss?: boolean;
+  bossVariant?: BossVariant;
+  empathyTimer?: number;
 }
 
 export interface RenderFallingUnit {
@@ -224,6 +229,26 @@ export interface RenderSingingCube {
   radius: number;
 }
 
+export interface RenderDashGhost {
+  x: number;
+  y: number;
+  yaw: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+export interface RenderDamageNumber {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+  isCrit: boolean;
+}
+
 export interface RenderSnapshot {
   time: number;
   stage: StageLayout;
@@ -260,6 +285,10 @@ export interface RenderSnapshot {
   boxFanActive?: boolean;
   fixationEnemyId?: number;
   actionFlash?: { x: number; y: number; color: string; strength: number } | null;
+  dashGhosts?: RenderDashGhost[];
+  dmgNumbers?: RenderDamageNumber[];
+  playerHurtFlash?: number;
+  chapterIndex?: 1 | 2;
 }
 
 interface BridgeVisual {
@@ -377,9 +406,13 @@ export class GraphicRenderer {
   private activeWeapon: HeroWeaponKind = 'blade';
 
   // Textures & Environment Groups
-  private lucidTex!: THREE.CanvasTexture;
-  private hyperTex!: THREE.CanvasTexture;
-  private floorBumpTex!: THREE.CanvasTexture;
+  private lucidTexCh1!: THREE.CanvasTexture;
+  private hyperTexCh1!: THREE.CanvasTexture;
+  private lucidTexCh2!: THREE.CanvasTexture;
+  private hyperTexCh2!: THREE.CanvasTexture;
+  private floorBumpCh1!: THREE.CanvasTexture;
+  private floorBumpCh2!: THREE.CanvasTexture;
+  private currentChapter: 1 | 2 = 1;
   private sharedTextures = new Set<THREE.Texture>();
   private lastBackdropW = 2200;
   private lastBackdropH = 1350;
@@ -420,6 +453,7 @@ export class GraphicRenderer {
     fin: THREE.Mesh;
   }> = [];
   private ghostBulletPool: THREE.Mesh[] = [];
+  private dashGhostPool: Array<{ group: THREE.Group; mats: THREE.MeshBasicMaterial[] }> = [];
   private beamPool: THREE.Mesh[] = [];
   private hazardPool: Array<{ group: THREE.Group; outer: THREE.Mesh; fill: THREE.Mesh }> = [];
   private laserPool: THREE.Mesh[] = [];
@@ -552,13 +586,19 @@ export class GraphicRenderer {
     this.actionFlashLight.position.set(0, 56, 0);
     this.scene.add(this.actionFlashLight);
 
-    // Textures
-    this.lucidTex = createPaintedFloorTexture('lucid');
-    this.hyperTex = createPaintedFloorTexture('hyperspace');
-    this.floorBumpTex = createFloorBumpTexture();
-    this.sharedTextures.add(this.lucidTex);
-    this.sharedTextures.add(this.hyperTex);
-    this.sharedTextures.add(this.floorBumpTex);
+    // Shared Textures (Ch I slate/indigo + Ch II emerald-jade/amethyst stained glass; never cloned per slab!)
+    this.lucidTexCh1 = createPaintedFloorTexture('lucid', 1);
+    this.hyperTexCh1 = createPaintedFloorTexture('hyperspace', 1);
+    this.lucidTexCh2 = createPaintedFloorTexture('lucid', 2);
+    this.hyperTexCh2 = createPaintedFloorTexture('hyperspace', 2);
+    this.floorBumpCh1 = createFloorBumpTexture(1);
+    this.floorBumpCh2 = createFloorBumpTexture(2);
+    this.sharedTextures.add(this.lucidTexCh1);
+    this.sharedTextures.add(this.hyperTexCh1);
+    this.sharedTextures.add(this.lucidTexCh2);
+    this.sharedTextures.add(this.hyperTexCh2);
+    this.sharedTextures.add(this.floorBumpCh1);
+    this.sharedTextures.add(this.floorBumpCh2);
 
     // Hero 3D Rig (bold heroic presence!)
     this.hero = createHeroRig3D();
@@ -662,6 +702,46 @@ export class GraphicRenderer {
     this.pendulumBurstGroup.add(this.pendTorus, this.pendCyl, this.pendInnerRing);
     this.pendulumBurstGroup.visible = false;
     this.dynamicGroup.add(this.pendulumBurstGroup);
+
+    // Fixed pool of 6 additive holographic dash afterimage silhouettes (zero per-frame allocs!)
+    const ghostCloakGeo = new THREE.ConeGeometry(13, 34, 6);
+    const ghostVisorGeo = new THREE.SphereGeometry(6.5, 8, 8);
+    const ghostHaloGeo = new THREE.TorusGeometry(9.5, 1.1, 6, 16);
+    for (let i = 0; i < 6; i++) {
+      const group = new THREE.Group();
+      const matCloak = new THREE.MeshBasicMaterial({
+        color: 0x00e5ff,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const matVisor = new THREE.MeshBasicMaterial({
+        color: 0x00e5ff,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const matHalo = new THREE.MeshBasicMaterial({
+        color: 0x00e5ff,
+        transparent: true,
+        opacity: 0.5,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const cloak = new THREE.Mesh(ghostCloakGeo, matCloak);
+      cloak.position.y = -2;
+      const visor = new THREE.Mesh(ghostVisorGeo, matVisor);
+      visor.position.set(0, 16, 2);
+      const halo = new THREE.Mesh(ghostHaloGeo, matHalo);
+      halo.position.y = 22;
+      halo.rotation.x = Math.PI / 2 - 0.25;
+      group.add(cloak, visor, halo);
+      group.visible = false;
+      this.dynamicGroup.add(group);
+      this.dashGhostPool.push({ group, mats: [matCloak, matVisor, matHalo] });
+    }
 
     // 3D Hero "EGO DEATH READY" pulsing ground mandala ring
     this.egoReadyRing = new THREE.Mesh(
@@ -1079,6 +1159,18 @@ export class GraphicRenderer {
     }
     this.enemyRigs.clear();
 
+    this.currentChapter = stage.chapter ?? 1;
+    const isCh2 = this.currentChapter === 2;
+    const isHInit = this.activeFreq === 'hyperspace';
+    const baseFloorTex = isCh2
+      ? isHInit
+        ? this.hyperTexCh2
+        : this.lucidTexCh2
+      : isHInit
+        ? this.hyperTexCh1
+        : this.lucidTexCh1;
+    const baseFloorBump = isCh2 ? this.floorBumpCh2 : this.floorBumpCh1;
+
     // Build 3D Platforms & Bridges
     let solidIdx = 0;
     for (const p of stage.platforms) {
@@ -1086,50 +1178,115 @@ export class GraphicRenderer {
       const cz = p.y + p.h * 0.5;
 
       if (p.kind === 'solid') {
-        // Textured top painted flagstone slab (height 14, top surface at Y=0!)
-        const topGeo = new THREE.BoxGeometry(p.w, 14, p.h);
-        const repX = Math.max(1, p.w / 240);
-        const repY = Math.max(1, p.h / 240);
-        const tex = this.lucidTex.clone();
-        tex.repeat.set(repX, repY);
-        tex.needsUpdate = true;
+        const hasPoly = Boolean(p.polygon && p.polygon.length >= 3);
+        let topGeo: THREE.BufferGeometry;
+        let cliffGeo: THREE.BufferGeometry;
+        let topPosY = 0;
+        let cliffPosY = -14;
+        let edgePosY = 0.4;
+        let polyCx = cx;
+        let polyCz = cz;
 
-        const bump = this.floorBumpTex.clone();
-        bump.repeat.set(repX, repY);
-        bump.needsUpdate = true;
+        if (hasPoly && p.polygon) {
+          let sx = 0;
+          let sz = 0;
+          for (const pt of p.polygon) {
+            sx += pt.x;
+            sz += pt.y;
+          }
+          polyCx = sx / p.polygon.length;
+          polyCz = sz / p.polygon.length;
+
+          const shape = new THREE.Shape();
+          p.polygon.forEach((pt, idx) => {
+            const lx = pt.x - cx;
+            const lz = pt.y - cz;
+            if (idx === 0) shape.moveTo(lx, lz);
+            else shape.lineTo(lx, lz);
+          });
+          shape.closePath();
+
+          topGeo = new THREE.ExtrudeGeometry(shape, { depth: 14, bevelEnabled: false });
+          topGeo.rotateX(Math.PI / 2);
+
+          // World-space planar UVs so Voronoi flagstones tile seamlessly across adjoining slabs with ZERO texture cloning!
+          const posAttr = topGeo.attributes.position as THREE.BufferAttribute;
+          const uvAttr = topGeo.attributes.uv as THREE.BufferAttribute;
+          for (let i = 0; i < posAttr.count; i++) {
+            uvAttr.setXY(i, (cx + posAttr.getX(i)) / 340, (cz + posAttr.getZ(i)) / 340);
+          }
+          uvAttr.needsUpdate = true;
+
+          const cliffShape = new THREE.Shape();
+          p.polygon.forEach((pt, idx) => {
+            const lx = (pt.x - polyCx) * 0.97 + (polyCx - cx);
+            const lz = (pt.y - polyCz) * 0.97 + (polyCz - cz);
+            if (idx === 0) cliffShape.moveTo(lx, lz);
+            else cliffShape.lineTo(lx, lz);
+          });
+          cliffShape.closePath();
+          cliffGeo = new THREE.ExtrudeGeometry(cliffShape, { depth: 92, bevelEnabled: false });
+          cliffGeo.rotateX(Math.PI / 2);
+
+          // Recessed inner courtyard border filigree (0.88x polygon loop)
+          const innerPts = p.polygon.map(
+            (pt) =>
+              new THREE.Vector3(
+                polyCx + (pt.x - polyCx) * 0.88,
+                0.55,
+                polyCz + (pt.y - polyCz) * 0.88
+              )
+          );
+          const innerGeo = new THREE.BufferGeometry().setFromPoints(innerPts);
+          const innerMat = new THREE.LineBasicMaterial({
+            color: isCh2 ? (isHInit ? 0xffc090 : 0x52ffca) : isHInit ? 0xffd24c : 0x00f0ff,
+            transparent: true,
+            opacity: 0.36,
+          });
+          const innerLoop = new THREE.LineLoop(innerGeo, innerMat);
+          innerLoop.userData.isSlabEdge = true;
+          this.stageGroup.add(innerLoop);
+        } else {
+          topGeo = new THREE.BoxGeometry(p.w, 14, p.h);
+          cliffGeo = new THREE.BoxGeometry(p.w - 8, 92, p.h - 8);
+          topPosY = -7;
+          cliffPosY = -60;
+          edgePosY = -7;
+        }
 
         const topMat = new THREE.MeshStandardMaterial({
-          map: tex,
-          bumpMap: bump,
+          map: baseFloorTex,
+          bumpMap: baseFloorBump,
           bumpScale: 2.2,
-          roughness: 0.72,
-          metalness: 0.14,
+          roughness: isCh2 ? 0.62 : 0.72,
+          metalness: isCh2 ? 0.22 : 0.14,
         });
         const topMesh = new THREE.Mesh(topGeo, topMat);
-        topMesh.position.set(cx, -7, cz);
+        topMesh.position.set(cx, topPosY, cz);
         topMesh.receiveShadow = true;
         topMesh.userData = { platW: p.w, platH: p.h };
         this.stageGroup.add(topMesh);
         this.solidTopMeshes.push(topMesh);
 
-        // Deep carved architectural 3D cliff underside (tapered slab depth!)
-        const cliffGeo = new THREE.BoxGeometry(p.w - 8, 92, p.h - 8);
+        // Deep carved architectural 3D cliff underside
         const cliffMat = createHadesMaterial({
-          baseColor: 0x26384d,
-          shadowColor: 0x09111c,
-          rimColor: 0x00e5ff,
-          rimStrength: 0.5,
+          baseColor: isCh2 ? 0x164a42 : 0x26384d,
+          shadowColor: isCh2 ? 0x051816 : 0x09111c,
+          rimColor: isCh2 ? 0x76ffd2 : 0x00e5ff,
+          rimStrength: 0.52,
         });
         const cliff = new THREE.Mesh(cliffGeo, cliffMat);
-        cliff.position.set(cx, -60, cz);
+        cliff.position.set(cx, cliffPosY, cz);
         this.stageGroup.add(cliff);
         this.solidCliffMeshes.push(cliff);
 
         // Glowing architectural edge bevel trim around the island perimeter
-        const edgeGeo = new THREE.EdgesGeometry(topGeo);
-        const edgeMat = new THREE.LineBasicMaterial({ color: 0x00f0ff });
+        const edgeGeo = new THREE.EdgesGeometry(topGeo, 24);
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: isCh2 ? 0x52ffca : 0x00f0ff,
+        });
         const edge = new THREE.LineSegments(edgeGeo, edgeMat);
-        edge.position.copy(topMesh.position);
+        edge.position.set(cx, edgePosY, cz);
         edge.userData.isSlabEdge = true;
         this.stageGroup.add(edge);
 
@@ -1138,24 +1295,25 @@ export class GraphicRenderer {
           const lucidRune = createFloorCircuitRune3D('lucid');
           const hyperRune = createFloorCircuitRune3D('hyperspace');
           const runeScale = Math.min(1.5, Math.min(p.w, p.h) / 340);
-          lucidRune.position.set(cx, 0.35, cz);
-          hyperRune.position.set(cx, 0.35, cz);
+          lucidRune.position.set(polyCx, 0.35, polyCz);
+          hyperRune.position.set(polyCx, 0.35, polyCz);
           lucidRune.scale.setScalar(runeScale);
           hyperRune.scale.setScalar(runeScale);
           this.stageGroup.add(lucidRune, hyperRune);
           this.propPairs.push({ lucidObj: lucidRune, hyperObj: hyperRune });
 
-          // Place 1-2 Mantis Lab Telemetry Consoles near outer corners (well clear of center combat!)
-          const cornerInset = 44;
-          const cornerOffsets: Array<[number, number, number]> =
+          // Inset consoles cleanly toward centroid so none float over chamfered organic corners!
+          const cornerTargets: Array<[number, number, number]> =
             solidIdx % 2 === 0
               ? [
-                  [p.x + cornerInset, p.y + cornerInset, Math.PI * 0.25],
-                  [p.x + p.w - cornerInset, p.y + cornerInset, -Math.PI * 0.25],
+                  [p.x, p.y, Math.PI * 0.25],
+                  [p.x + p.w, p.y, -Math.PI * 0.25],
                 ]
-              : [[p.x + p.w - cornerInset, p.y + p.h - cornerInset, -Math.PI * 0.75]];
+              : [[p.x + p.w, p.y + p.h, -Math.PI * 0.75]];
 
-          for (const [kx, kz, kyaw] of cornerOffsets) {
+          for (const [rawX, rawZ, kyaw] of cornerTargets) {
+            const kx = polyCx + (rawX - polyCx) * 0.68;
+            const kz = polyCz + (rawZ - polyCz) * 0.68;
             const lucidCon = createLabConsole3D('lucid');
             const hyperCon = createLabConsole3D('hyperspace');
             lucidCon.position.set(kx, 0, kz);
@@ -1166,15 +1324,19 @@ export class GraphicRenderer {
             this.propPairs.push({ lucidObj: lucidCon, hyperObj: hyperCon });
           }
 
-          // Place sculpted framing Resonant Archways along rear outer edges of large islands
+          // Place sculpted framing Archways along rear outer edges of large islands
           if (p.w >= 500 && p.h >= 400) {
             const archSpecs: Array<[number, number, number]> = [
-              [p.x + p.w * 0.5, p.y + 18, 0],
-              [p.x + 18, p.y + p.h * 0.5, Math.PI * 0.5],
+              [polyCx, p.y + 42, 0],
+              [p.x + 42, polyCz, Math.PI * 0.5],
             ];
             for (const [ax, az, ayaw] of archSpecs) {
-              const archL = createResonantArchway3D('lucid');
-              const archH = createResonantArchway3D('hyperspace');
+              const archL = isCh2
+                ? createStainedArchway3D('lucid')
+                : createResonantArchway3D('lucid');
+              const archH = isCh2
+                ? createStainedArchway3D('hyperspace')
+                : createResonantArchway3D('hyperspace');
               archL.position.set(ax, 0, az);
               archH.position.set(ax, 0, az);
               archL.rotation.y = ayaw;
@@ -1292,48 +1454,59 @@ export class GraphicRenderer {
   private applyFrequencyTheme(freq: Frequency): void {
     this.activeFreq = freq;
     const isH = freq === 'hyperspace';
+    const isCh2 = this.currentChapter === 2;
 
+    const bgHex = isCh2 ? (isH ? 0x260c32 : 0x071f1c) : isH ? 0x0d041c : 0x0d1b2a;
+    const fogHex = isCh2 ? (isH ? 0x351245 : 0x0a2b26) : isH ? 0x16062e : 0x0f2234;
     if (!(this.scene.background instanceof THREE.Color)) {
-      this.scene.background = new THREE.Color(isH ? 0x0d041c : 0x0d1b2a);
+      this.scene.background = new THREE.Color(bgHex);
     } else {
-      this.scene.background.setHex(isH ? 0x0d041c : 0x0d1b2a);
+      this.scene.background.setHex(bgHex);
     }
     if (!(this.scene.fog instanceof THREE.FogExp2)) {
-      this.scene.fog = new THREE.FogExp2(isH ? 0x16062e : 0x0f2234, 0.00048);
+      this.scene.fog = new THREE.FogExp2(fogHex, 0.00048);
     } else {
-      this.scene.fog.color.setHex(isH ? 0x16062e : 0x0f2234);
+      this.scene.fog.color.setHex(fogHex);
     }
 
-    this.hemiLight.color.set(isH ? 0xff7ad9 : 0xc2f0ff);
-    this.hemiLight.groundColor.set(isH ? 0x1a0630 : 0x0c1b29);
-    this.dirLight.color.set(isH ? 0xffe4b8 : 0xeef8ff);
-    this.heroPointLight.color.set(isH ? 0xff2a9d : 0x00f0ff);
+    this.hemiLight.color.set(isCh2 ? (isH ? 0xffd2b8 : 0xb8ffe6) : isH ? 0xff7ad9 : 0xc2f0ff);
+    this.hemiLight.groundColor.set(isCh2 ? (isH ? 0x21082d : 0x071f1c) : isH ? 0x1a0630 : 0x0c1b29);
+    this.dirLight.color.set(isCh2 ? (isH ? 0xffe8d2 : 0xebfff6) : isH ? 0xffe4b8 : 0xeef8ff);
+    this.heroPointLight.color.set(isCh2 ? (isH ? 0xffb894 : 0x52ffca) : isH ? 0xff2a9d : 0x00f0ff);
 
-    // Swap slab textures & cliff shader colors
+    // Swap slab textures directly to shared instances (no per-slab cloning or leaks!)
+    const targetTex = isCh2
+      ? isH
+        ? this.hyperTexCh2
+        : this.lucidTexCh2
+      : isH
+        ? this.hyperTexCh1
+        : this.lucidTexCh1;
+    const targetBump = isCh2 ? this.floorBumpCh2 : this.floorBumpCh1;
     for (const top of this.solidTopMeshes) {
       const mat = top.material as THREE.MeshStandardMaterial;
-      const baseTex = isH ? this.hyperTex : this.lucidTex;
-      if (mat.map && !this.sharedTextures.has(mat.map)) mat.map.dispose();
-      const tex = baseTex.clone();
-      tex.repeat.set(
-        Math.max(1, (top.userData.platW ?? 300) / 240),
-        Math.max(1, (top.userData.platH ?? 300) / 240)
-      );
-      tex.needsUpdate = true;
-      mat.map = tex;
+      mat.map = targetTex;
+      mat.bumpMap = targetBump;
       mat.needsUpdate = true;
     }
 
     for (const cliff of this.solidCliffMeshes) {
       const mat = cliff.material as THREE.ShaderMaterial;
-      mat.uniforms.uBaseColor.value.set(isH ? 0x3f1266 : 0x2a4059);
-      mat.uniforms.uShadowColor.value.set(isH ? 0x0c0318 : 0x0a1320);
-      mat.uniforms.uRimColor.value.set(isH ? 0xffd24c : 0x00e5ff);
+      mat.uniforms.uBaseColor.value.set(
+        isCh2 ? (isH ? 0x451a58 : 0x164a42) : isH ? 0x3f1266 : 0x2a4059
+      );
+      mat.uniforms.uShadowColor.value.set(
+        isCh2 ? (isH ? 0x16051f : 0x051816) : isH ? 0x0c0318 : 0x0a1320
+      );
+      mat.uniforms.uRimColor.value.set(
+        isCh2 ? (isH ? 0xffb894 : 0x76ffd2) : isH ? 0xffd24c : 0x00e5ff
+      );
     }
 
+    const edgeColor = isCh2 ? (isH ? 0xffc090 : 0x52ffca) : isH ? 0xffd24c : 0x00f0ff;
     this.stageGroup.traverse((obj) => {
-      if (obj instanceof THREE.LineSegments && obj.userData.isSlabEdge) {
-        (obj.material as THREE.LineBasicMaterial).color.set(isH ? 0xffd24c : 0x00f0ff);
+      if ((obj instanceof THREE.LineSegments || obj instanceof THREE.LineLoop) && obj.userData.isSlabEdge) {
+        (obj.material as THREE.LineBasicMaterial).color.set(edgeColor);
       }
     });
 
@@ -1683,6 +1856,27 @@ export class GraphicRenderer {
     }
     this.hero.footGlow.rotation.z = snap.time * (egoReady ? 4.2 : 1.4);
 
+    // Sync pooled 3D additive holographic dash ghosts (zero per-frame allocs)
+    const ghosts = snap.dashGhosts ?? [];
+    for (let i = 0; i < this.dashGhostPool.length; i++) {
+      const slot = this.dashGhostPool[i];
+      if (i < ghosts.length) {
+        const g = ghosts[i];
+        const alpha = Math.max(0, Math.min(1, g.life / Math.max(0.01, g.maxLife)));
+        slot.group.visible = true;
+        slot.group.position.set(g.x, 18, g.y);
+        slot.group.rotation.set(0.36, g.yaw, 0);
+        const sc = 0.92 + (1 - alpha) * 0.14;
+        slot.group.scale.set(sc, sc, sc);
+        for (let m = 0; m < slot.mats.length; m++) {
+          slot.mats[m].color.set(g.color);
+          slot.mats[m].opacity = alpha * 0.55;
+        }
+      } else {
+        slot.group.visible = false;
+      }
+    }
+
     // Smoothly cross-fade sky, fog, and lighting:
     // Baseline (Waiting Room teal) -> Crossing (Chrysanthemum blooming) -> Breakthrough (Jewel-indigo & Cathedral Gold!)
     const targetBlend =
@@ -1695,15 +1889,26 @@ export class GraphicRenderer {
     this.hyperBlend += (targetBlend - this.hyperBlend) * blendStep;
     const hb = this.hyperBlend;
 
-    this.bgColorScratch.setHex(0x0d1b2a).lerp(this.colorTargetScratch.setHex(0x1b0c3b), hb);
+    const isCh2 = (snap.chapterIndex ?? this.currentChapter) === 2;
+    this.bgColorScratch
+      .setHex(isCh2 ? 0x071f1c : 0x0d1b2a)
+      .lerp(this.colorTargetScratch.setHex(isCh2 ? 0x260c32 : 0x1b0c3b), hb);
     (this.scene.background as THREE.Color).copy(this.bgColorScratch);
-    this.fogColorScratch.setHex(0x0f2234).lerp(this.colorTargetScratch.setHex(0x281352), hb);
+    this.fogColorScratch
+      .setHex(isCh2 ? 0x0a2b26 : 0x0f2234)
+      .lerp(this.colorTargetScratch.setHex(isCh2 ? 0x351245 : 0x281352), hb);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.fogColorScratch);
     }
-    this.hemiLight.color.setHex(0xc2f0ff).lerp(this.colorTargetScratch.setHex(0xffe09a), hb);
-    this.hemiLight.groundColor.setHex(0x0c1b29).lerp(this.colorTargetScratch.setHex(0x2a0f4d), hb);
-    this.dirLight.color.setHex(0xeef8ff).lerp(this.colorTargetScratch.setHex(0xfff3cc), hb);
+    this.hemiLight.color
+      .setHex(isCh2 ? 0xb8ffe6 : 0xc2f0ff)
+      .lerp(this.colorTargetScratch.setHex(isCh2 ? 0xffd2b8 : 0xffe09a), hb);
+    this.hemiLight.groundColor
+      .setHex(isCh2 ? 0x071f1c : 0x0c1b29)
+      .lerp(this.colorTargetScratch.setHex(isCh2 ? 0x21082d : 0x2a0f4d), hb);
+    this.dirLight.color
+      .setHex(isCh2 ? 0xebfff6 : 0xeef8ff)
+      .lerp(this.colorTargetScratch.setHex(isCh2 ? 0xffe8d2 : 0xfff3cc), hb);
 
     if (this.vignettePass) {
       this.vignettePass.uniforms.uHyper.value = hb;
@@ -1848,7 +2053,7 @@ export class GraphicRenderer {
       aliveIds.add(e.id);
       let rig = this.enemyRigs.get(e.id);
       if (!rig) {
-        rig = createEnemyRig3D(e.kind, e.freq, !!e.isMiniboss);
+        rig = createEnemyRig3D(e.kind, e.freq, e.bossVariant ?? !!e.isMiniboss);
         rig.root.scale.setScalar(e.isElite ? 1.44 : 1.28);
         this.dynamicGroup.add(rig.root);
         this.enemyRigs.set(e.id, rig);
@@ -2633,8 +2838,8 @@ export class GraphicRenderer {
         drawWorldCircle(snap.player.x, snap.player.y, pv.deadZoneR, '#ff5a36', 1.4, undefined, 0, true, 0.28);
       }
       drawWorldCircle(pv.x, pv.y, pv.radius, '#c6ff00', 2.0, '#c6ff00', 0.07, true, 0.65);
-      // Center bullseye dot
-      drawWorldCircle(pv.x, pv.y, pv.radius * 0.42, '#ffd54f', 1.4, undefined, 0, false, 0.45);
+      // Center bullseye dot (synced 1:1 with combatEngine sweetSpot ratio 0.34)
+      drawWorldCircle(pv.x, pv.y, pv.radius * 0.34, '#ffd54f', 1.4, undefined, 0, false, 0.45);
     }
 
     // Active Attack Hitbox Flash (1:1 exact live hitbox for all 3 weapon geometries!)
@@ -2709,20 +2914,125 @@ export class GraphicRenderer {
       } else if (az.shape === 'circle') {
         const snapR = az.radius * (1.06 - az.progress * 0.12);
         drawWorldCircle(az.x, az.y, snapR, col, az.isFinisher ? 4.8 : 3.4, col, 0.24, false, fade);
-        drawWorldCircle(az.x, az.y, az.radius * 0.42, '#ffd54f', 2.4, '#ffd54f', 0.22, false, fade);
+        drawWorldCircle(az.x, az.y, az.radius * 0.34, '#ffd54f', 2.4, '#ffd54f', 0.22, false, fade);
       }
     }
 
-    // 1B. Floating Graphic-Novel Plaques for In-Arena Boon Relic & Exit Gate Portals!
+    // Helper for off-screen Relic & Exit Gate edge pointers
+    const drawEdgePointer = (wx: number, wy: number, wz: number, tag: string, color: string) => {
+      const sp = this.worldToScreen(wx, wz, wy);
+      if (sp.x >= 22 && sp.x <= w - 22 && sp.y >= 68 && sp.y <= h - 68) return;
+      const cx = Math.max(46, Math.min(w - 46, sp.x));
+      const cy = Math.max(76, Math.min(h - 76, sp.y));
+      const ang = Math.atan2(sp.y - h * 0.5, sp.x - w * 0.5);
+      const pulse = 0.92 + Math.sin(snap.time * 8) * 0.1;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(pulse, pulse);
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#07060d';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(24, 0);
+      ctx.lineTo(10, -8);
+      ctx.lineTo(13, 0);
+      ctx.lineTo(10, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      ctx.font = '900 9.5px "Liberation Sans", sans-serif';
+      const tw = ctx.measureText(tag).width + 10;
+      ctx.fillStyle = '#07060d';
+      ctx.fillRect(-tw * 0.5 + 2, -9 + 2, tw, 18);
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#07060d';
+      ctx.lineWidth = 2.2;
+      ctx.fillRect(-tw * 0.5, -9, tw, 18);
+      ctx.strokeRect(-tw * 0.5, -9, tw, 18);
+      ctx.fillStyle = '#07060d';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, 0, 0.5);
+      ctx.restore();
+    };
+
+    // 1B. Floating Graphic-Novel Plaques for In-Arena Boon Relic & Exit Gate Portals (+ edge pointers!)
     if (snap.rewardRelic) {
       const rr = snap.rewardRelic;
       this.drawWorldPlaque(ctx, w, h, rr.x, 108, rr.y, rr.label, rr.sublabel, rr.accent);
+      drawEdgePointer(rr.x, rr.y, 108, '✦ RELIC', rr.accent);
     }
     for (const ep of snap.exitPortals) {
       this.drawWorldPlaque(ctx, w, h, ep.x, 146, ep.y, ep.label, ep.sublabel, ep.accent, ep.charge);
+      drawEdgePointer(ep.x, ep.y, 146, '→ GATE', ep.accent);
     }
 
-    // 2. Enemy HP Bars, Golden Elite Armor Bars, Stagger Badges & Off-Screen Edge Pointers!
+    // 1C. Empathogen Bond Tethers & Pulsing Coral ♥ Halo Badges
+    const linkedEnemies = snap.enemies.filter((e) => (e.empathyTimer ?? 0) > 0);
+    if (linkedEnemies.length > 0) {
+      const pulse = 0.72 + Math.sin(snap.time * 7.5) * 0.28;
+      if (linkedEnemies.length >= 2) {
+        const drawnPairs = new Set<string>();
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (const a of linkedEnemies) {
+          const sa = this.worldToScreen(a.x, a.kind === 'boss' ? 54 : 34, a.y);
+          const neighbors = linkedEnemies
+            .filter((b) => b.id !== a.id)
+            .map((b) => ({ b, d: Math.hypot(b.x - a.x, b.y - a.y) }))
+            .sort((u, v) => u.d - v.d)
+            .slice(0, 2);
+          for (const { b } of neighbors) {
+            const pairKey = a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
+            if (drawnPairs.has(pairKey)) continue;
+            drawnPairs.add(pairKey);
+            const sb = this.worldToScreen(b.x, b.kind === 'boss' ? 54 : 34, b.y);
+            ctx.strokeStyle = `rgba(255, 122, 69, ${(0.42 + pulse * 0.3).toFixed(3)})`;
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.moveTo(sa.x, sa.y);
+            ctx.lineTo(sb.x, sb.y);
+            ctx.stroke();
+
+            ctx.strokeStyle = '#ffd296';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([7, 7]);
+            ctx.lineDashOffset = -snap.time * 48;
+            ctx.beginPath();
+            ctx.moveTo(sa.x, sa.y);
+            ctx.lineTo(sb.x, sb.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+        ctx.restore();
+      }
+      for (const e of linkedEnemies) {
+        const ringPt = this.worldToScreen(e.x, 4, e.y);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 122, 69, ${(0.65 + pulse * 0.3).toFixed(3)})`;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.ellipse(ringPt.x, ringPt.y, (e.r + 12) * (0.95 + pulse * 0.1), (e.r + 12) * 0.56, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const badgePt = this.worldToScreen(e.x, e.kind === 'boss' ? 132 : e.isElite ? 92 : 80, e.y);
+        ctx.font = 'bold 13px "Space Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.strokeStyle = '#07060d';
+        ctx.lineWidth = 3.5;
+        ctx.strokeText('♥', badgePt.x, badgePt.y);
+        ctx.fillStyle = '#ff7a45';
+        ctx.fillText('♥', badgePt.x, badgePt.y);
+        ctx.restore();
+      }
+    }
+
+    // 2. Enemy HP Bars, Delayed White Trail, Golden Elite Armor Bars, Stagger Badges & Off-Screen Edge Pointers!
     for (const e of snap.enemies) {
       const sp = this.worldToScreen(e.x, e.kind === 'boss' ? 115 : e.isElite ? 76 : 64, e.y);
       // Off-screen directional diamond pointer so you always find remaining enemies on huge maps!
@@ -2753,6 +3063,11 @@ export class GraphicRenderer {
         const bw = e.isElite ? 62 : 48;
         ctx.fillStyle = '#07060d';
         ctx.fillRect(sp.x - bw * 0.5 - 2, sp.y - 10, bw + 4, 8);
+        const trailHp = e.displayHp ?? e.hp;
+        if (trailHp > e.hp) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(sp.x - bw * 0.5, sp.y - 8, bw * Math.max(0, Math.min(1, trailHp / e.maxHp)), 4);
+        }
         ctx.fillStyle = e.freq === 'lucid' ? '#00f0ff' : '#ff2a9d';
         ctx.fillRect(sp.x - bw * 0.5, sp.y - 8, bw * Math.max(0, e.hp / e.maxHp), 4);
 
@@ -2914,6 +3229,57 @@ export class GraphicRenderer {
       ctx.lineWidth = 9 * snap.slowMo;
       ctx.globalAlpha = 0.55 * snap.slowMo;
       ctx.strokeRect(5, 5, w - 10, h - 10);
+      ctx.restore();
+    }
+
+    // 4B. Player Hurt Edge Flash & Low-HP Peripheral Danger Pulse
+    const hurtFlash = snap.playerHurtFlash ?? 0;
+    if (hurtFlash > 0.02) {
+      ctx.save();
+      ctx.strokeStyle = '#ff1654';
+      ctx.lineWidth = 24 * hurtFlash;
+      ctx.globalAlpha = 0.52 * hurtFlash;
+      ctx.strokeRect(0, 0, w, h);
+      ctx.restore();
+    }
+    const hpFrac = snap.player.hp / Math.max(1, snap.player.maxHp);
+    if (snap.player.hp > 0 && hpFrac <= 0.28) {
+      const danger = (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(snap.time * 6.5))) * (1 - hpFrac / 0.34);
+      const grad = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.5,
+        Math.min(w, h) * 0.32,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.68
+      );
+      grad.addColorStop(0, 'rgba(255, 22, 84, 0)');
+      grad.addColorStop(1, `rgba(255, 22, 84, ${(0.34 * danger).toFixed(3)})`);
+      ctx.save();
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // 4C. Floating Damage / Armor / Heal Numbers
+    const dmgNums = snap.dmgNumbers ?? [];
+    for (const d of dmgNums) {
+      const prog = 1 - Math.max(0, d.life / Math.max(0.01, d.maxLife));
+      const sp = this.worldToScreen(d.x, 42 + prog * 48, d.y);
+      const pop = prog < 0.14 ? 0.65 + (prog / 0.14) * 0.55 : d.isCrit ? 1.08 : 0.96;
+      const alpha = prog > 0.7 ? (1 - prog) / 0.3 : 1;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.translate(sp.x, sp.y);
+      ctx.scale(pop * d.scale, pop * d.scale);
+      ctx.font = '900 15px "Liberation Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#07060d';
+      ctx.strokeText(d.text, 0, 0);
+      ctx.fillStyle = d.color;
+      ctx.fillText(d.text, 0, 0);
       ctx.restore();
     }
 

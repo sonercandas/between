@@ -15,6 +15,7 @@ export interface PlatformRect {
   h: number;
   kind: PlatformKind;
   label?: string;
+  polygon?: Array<{ x: number; y: number }>;
 }
 
 export interface PrismMirror {
@@ -64,6 +65,7 @@ export interface ResonantCanister {
 
 export interface StageLayout {
   seed: number;
+  chapter: 1 | 2;
   archetype: StageArchetype;
   name: string;
   subtitle: string;
@@ -126,7 +128,7 @@ function pickArchetype(chamberIndex: number, runSeed: number, isBoss: boolean): 
   return order[idx];
 }
 
-function buildTwinIslands(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
+function buildTwinIslands(seed: number, rng: () => number): Omit<StageLayout, 'canisters' | 'chapter'> {
   const upperBridgeY = randInt(rng, 330, 365);
   const centerBridgeY = randInt(rng, 595, 625);
   const lowerBridgeY = randInt(rng, 855, 890);
@@ -326,7 +328,7 @@ function buildTwinIslands(seed: number, rng: () => number): Omit<StageLayout, 'c
   };
 }
 
-function buildRingColiseum(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
+function buildRingColiseum(seed: number, rng: () => number): Omit<StageLayout, 'canisters' | 'chapter'> {
   const horizBridgeY = randInt(rng, 595, 615);
   const vertBridgeX = randInt(rng, 1020, 1040);
 
@@ -481,7 +483,7 @@ function buildRingColiseum(seed: number, rng: () => number): Omit<StageLayout, '
   };
 }
 
-function buildForkedTerraces(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
+function buildForkedTerraces(seed: number, rng: () => number): Omit<StageLayout, 'canisters' | 'chapter'> {
   const upperBridgeY = randInt(rng, 385, 408);
   const lowerBridgeY = randInt(rng, 812, 835);
   const eastUpperY = randInt(rng, 385, 408);
@@ -656,7 +658,7 @@ function buildForkedTerraces(seed: number, rng: () => number): Omit<StageLayout,
   };
 }
 
-function buildMirrorCrucible(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
+function buildMirrorCrucible(seed: number, rng: () => number): Omit<StageLayout, 'canisters' | 'chapter'> {
   const spokeOffsetH = randInt(rng, -12, 12);
   const spokeOffsetV = randInt(rng, -14, 14);
 
@@ -821,7 +823,7 @@ function buildMirrorCrucible(seed: number, rng: () => number): Omit<StageLayout,
   };
 }
 
-function buildBossSanctuary(seed: number, rng: () => number): Omit<StageLayout, 'canisters'> {
+function buildBossSanctuary(seed: number, rng: () => number): Omit<StageLayout, 'canisters' | 'chapter'> {
   const upperY = randInt(rng, 525, 545);
   const lowerY = randInt(rng, 845, 865);
   const overlookBridgeX = randInt(rng, 1015, 1035);
@@ -1003,6 +1005,263 @@ function buildBossSanctuary(seed: number, rng: () => number): Omit<StageLayout, 
   };
 }
 
+function pointInRect(x: number, y: number, r: PlatformRect, pad = 0): boolean {
+  return x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
+}
+
+export function pointInPolygon(
+  x: number,
+  y: number,
+  poly: ReadonlyArray<{ x: number; y: number }>
+): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersect =
+      yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function closestPointOnSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): { x: number; y: number; distSq: number } {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  let t = 0;
+  if (lenSq > 1e-6) {
+    t = clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1);
+  }
+  const cx = ax + dx * t;
+  const cy = ay + dy * t;
+  const ex = px - cx;
+  const ey = py - cy;
+  return { x: cx, y: cy, distSq: ex * ex + ey * ey };
+}
+
+function minDistToPolygonEdge(
+  x: number,
+  y: number,
+  poly: ReadonlyArray<{ x: number; y: number }>
+): { dist: number; cx: number; cy: number } {
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  let bestX = poly[0]?.x ?? x;
+  let bestY = poly[0]?.y ?? y;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const res = closestPointOnSegment(x, y, poly[j].x, poly[j].y, poly[i].x, poly[i].y);
+    if (res.distSq < bestDistSq) {
+      bestDistSq = res.distSq;
+      bestX = res.x;
+      bestY = res.y;
+    }
+  }
+  return { dist: Math.sqrt(bestDistSq), cx: bestX, cy: bestY };
+}
+
+function pointNearPolygon(
+  x: number,
+  y: number,
+  poly: ReadonlyArray<{ x: number; y: number }>,
+  pad = 0
+): boolean {
+  if (pointInPolygon(x, y, poly)) return true;
+  if (pad <= 0) return false;
+  return minDistToPolygonEdge(x, y, poly).dist <= pad;
+}
+
+function getPolygonCentroid(
+  poly: ReadonlyArray<{ x: number; y: number }>
+): { x: number; y: number } {
+  let sx = 0;
+  let sy = 0;
+  for (const pt of poly) {
+    sx += pt.x;
+    sy += pt.y;
+  }
+  const n = poly.length || 1;
+  return { x: sx / n, y: sy / n };
+}
+
+function buildOrganicPolygon(
+  plat: PlatformRect,
+  allPlatforms: PlatformRect[],
+  rng: () => number,
+  isBoss: boolean,
+  chapter: 1 | 2
+): Array<{ x: number; y: number }> {
+  const x0 = plat.x;
+  const x1 = plat.x + plat.w;
+  const y0 = plat.y;
+  const y1 = plat.y + plat.h;
+  const others = allPlatforms.filter((o) => o.id !== plat.id);
+
+  const touchesOther = (px: number, py: number, pad: number): boolean => {
+    for (const o of others) {
+      if (pointInRect(px, py, o, pad)) return true;
+    }
+    return false;
+  };
+
+  const segmentTouchesOther = (
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    pad: number
+  ): boolean => {
+    const steps = 6;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      if (touchesOther(ax + (bx - ax) * t, ay + (by - ay) * t, pad)) return true;
+    }
+    return false;
+  };
+
+  const corners: Array<{ x: number; y: number }> = [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+  ];
+  const normals: Array<{ x: number; y: number }> = [
+    { x: 0, y: -1 },
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+  ];
+
+  const isGrandDais = isBoss && plat.id === 'dais_core';
+  const baseChamfer = clamp(
+    Math.min(plat.w, plat.h) * (isGrandDais ? 0.22 : chapter === 2 ? 0.17 : 0.13),
+    28,
+    isGrandDais ? 150 : 108
+  );
+
+  const cornerCut: number[] = corners.map((c) =>
+    touchesOther(c.x, c.y, 46) ? 0 : Math.round(baseChamfer * randRange(rng, 0.78, 1.18))
+  );
+
+  const poly: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i];
+    const b = corners[(i + 1) % 4];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const edgeLen = Math.hypot(dx, dy);
+    const ux = dx / edgeLen;
+    const uy = dy / edgeLen;
+    const cutA = Math.min(cornerCut[i], edgeLen * 0.29);
+    const cutB = Math.min(cornerCut[(i + 1) % 4], edgeLen * 0.29);
+
+    const startPt = {
+      x: Math.round(a.x + ux * cutA),
+      y: Math.round(a.y + uy * cutA),
+    };
+    const endPt = {
+      x: Math.round(b.x - ux * cutB),
+      y: Math.round(b.y - uy * cutB),
+    };
+
+    poly.push(startPt);
+
+    const remLen = edgeLen - cutA - cutB;
+    const n = normals[i];
+    if (remLen >= 250) {
+      const subCount = remLen >= 520 ? 2 : 1;
+      for (let k = 1; k <= subCount; k++) {
+        const t = k / (subCount + 1) + randRange(rng, -0.05, 0.05);
+        const bx = startPt.x + (endPt.x - startPt.x) * t;
+        const by = startPt.y + (endPt.y - startPt.y) * t;
+        const segSafe = !segmentTouchesOther(
+          bx - ux * 60,
+          by - uy * 60,
+          bx + ux * 60,
+          by + uy * 60,
+          56
+        );
+        if (segSafe) {
+          const offset = isGrandDais
+            ? Math.round(randRange(rng, 10, 26))
+            : chapter === 2
+              ? Math.round(randRange(rng, -14, 28))
+              : Math.round(randRange(rng, -22, 20));
+          poly.push({
+            x: Math.round(bx + n.x * offset),
+            y: Math.round(by + n.y * offset),
+          });
+        }
+      }
+    }
+    poly.push(endPt);
+  }
+
+  return poly;
+}
+
+function clampIntoSolidPolygons(
+  platforms: PlatformRect[],
+  x: number,
+  y: number,
+  margin: number
+): { x: number; y: number } {
+  const solids = platforms.filter((p) => p.kind === 'solid');
+  for (const p of solids) {
+    const poly = p.polygon;
+    if (poly) {
+      if (pointInPolygon(x, y, poly) && minDistToPolygonEdge(x, y, poly).dist >= margin) {
+        return { x, y };
+      }
+    } else if (
+      x >= p.x + margin &&
+      x <= p.x + p.w - margin &&
+      y >= p.y + margin &&
+      y <= p.y + p.h - margin
+    ) {
+      return { x, y };
+    }
+  }
+
+  let bestPlat: PlatformRect | null = null;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  for (const p of solids) {
+    const cx = p.x + p.w * 0.5;
+    const cy = p.y + p.h * 0.5;
+    const dSq = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+    if (pointInRect(x, y, p, 30)) {
+      bestPlat = p;
+      break;
+    }
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestPlat = p;
+    }
+  }
+  if (!bestPlat || !bestPlat.polygon) return { x, y };
+
+  const c = getPolygonCentroid(bestPlat.polygon);
+  for (let t = 0.08; t <= 0.92; t += 0.08) {
+    const tx = Math.round(x + (c.x - x) * t);
+    const ty = Math.round(y + (c.y - y) * t);
+    if (
+      pointInPolygon(tx, ty, bestPlat.polygon) &&
+      minDistToPolygonEdge(tx, ty, bestPlat.polygon).dist >= margin
+    ) {
+      return { x: tx, y: ty };
+    }
+  }
+  return { x: Math.round(c.x), y: Math.round(c.y) };
+}
+
 function populateResonantCanisters(
   layout: Omit<StageLayout, 'canisters'>,
   rng: () => number,
@@ -1012,24 +1271,40 @@ function populateResonantCanisters(
   const solids = layout.platforms.filter((p) => p.kind === 'solid' && p.w >= 260 && p.h >= 240);
   if (solids.length === 0) return result;
   const targetCount = isBoss ? 4 : 3;
-  const margin = 84;
+  const margin = 88;
 
-  for (let attempt = 0; attempt < 48 && result.length < targetCount; attempt++) {
+  for (let attempt = 0; attempt < 64 && result.length < targetCount; attempt++) {
     const plat = solids[(attempt + Math.floor(rng() * solids.length)) % solids.length];
     const x = Math.round(randRange(rng, plat.x + margin, plat.x + plat.w - margin));
     const y = Math.round(randRange(rng, plat.y + margin, plat.y + plat.h - margin));
+    if (
+      plat.polygon &&
+      (!pointInPolygon(x, y, plat.polygon) ||
+        minDistToPolygonEdge(x, y, plat.polygon).dist < 56)
+    ) {
+      continue;
+    }
     if (Math.hypot(x - layout.playerSpawn.x, y - layout.playerSpawn.y) < 190) continue;
     let blocked = false;
     for (const m of layout.mirrors) {
-      if (Math.hypot(x - m.x, y - m.y) < 95) { blocked = true; break; }
+      if (Math.hypot(x - m.x, y - m.y) < 95) {
+        blocked = true;
+        break;
+      }
     }
     if (blocked) continue;
     for (const pil of layout.pillars) {
-      if (Math.hypot(x - (pil.x + pil.w * 0.5), y - (pil.y + pil.h * 0.5)) < 95) { blocked = true; break; }
+      if (Math.hypot(x - (pil.x + pil.w * 0.5), y - (pil.y + pil.h * 0.5)) < 95) {
+        blocked = true;
+        break;
+      }
     }
     if (blocked) continue;
     for (const c of result) {
-      if (Math.hypot(x - c.x, y - c.y) < 130) { blocked = true; break; }
+      if (Math.hypot(x - c.x, y - c.y) < 130) {
+        blocked = true;
+        break;
+      }
     }
     if (blocked) continue;
     result.push({
@@ -1047,11 +1322,35 @@ function populateResonantCanisters(
   return result;
 }
 
+const CHAPTER_2_TITLES: Record<StageArchetype, { name: string; subtitle: string }> = {
+  twin_islands: {
+    name: 'PETAL PARALLAX',
+    subtitle: 'STAINED COURTYARDS // EMERALD CAUSEWAYS',
+  },
+  ring_coliseum: {
+    name: 'STAINED ROTUNDA',
+    subtitle: 'CHRYSANTHEMUM AMBULATORY // ROSE-GOLD CROSS',
+  },
+  forked_terraces: {
+    name: 'LOTUS TERRACES',
+    subtitle: 'SPLIT NAVES // SACRED GEOMETRY',
+  },
+  mirror_crucible: {
+    name: 'CATHEDRAL CRUCIBLE',
+    subtitle: 'EMERALD NAVE // PRISMATIC APSE',
+  },
+  boss_sanctuary: {
+    name: "THE OBSERVER'S DOME",
+    subtitle: 'CHAPTER II APEX // THE CHRYSANTHEMUM SANCTUM',
+  },
+};
+
 function expandStageLayout(
-  layout: Omit<StageLayout, 'canisters'>,
+  layout: Omit<StageLayout, 'canisters' | 'chapter'>,
   scale = 1.32,
   rng: () => number,
-  isBoss = false
+  isBoss = false,
+  chapter: 1 | 2 = 1
 ): StageLayout {
   const worldW = Math.round(layout.worldW * scale);
   const worldH = Math.round(layout.worldH * scale);
@@ -1062,7 +1361,6 @@ function expandStageLayout(
     let w = Math.round(p.w * scale);
     let h = Math.round(p.h * scale);
 
-    // Extra widening on walkways/bridges so crossing between slabs feels generous, never cramped
     if (p.kind !== 'solid') {
       const extra = 38;
       if (w >= h) {
@@ -1076,43 +1374,80 @@ function expandStageLayout(
     return { ...p, x, y, w, h };
   });
 
-  const mirrors: PrismMirror[] = layout.mirrors.map((m) => ({
-    ...m,
-    x: Math.round(m.x * scale),
-    y: Math.round(m.y * scale),
-  }));
+  // Sculpt organic chamfered/notched Hades-style stone polygons for every solid island
+  for (const p of platforms) {
+    if (p.kind === 'solid') {
+      p.polygon = buildOrganicPolygon(p, platforms, rng, isBoss, chapter);
+    }
+  }
 
-  // Keep pillars crisp 58x58 so expanding the arena gives noticeably more open fighting room!
-  const pillars: CoverPillar[] = layout.pillars.map((pil) => ({
-    ...pil,
-    x: Math.round((pil.x + pil.w * 0.5) * scale - pil.w * 0.5),
-    y: Math.round((pil.y + pil.h * 0.5) * scale - pil.h * 0.5),
-  }));
+  const mirrors: PrismMirror[] = layout.mirrors.map((m) => {
+    const clamped = clampIntoSolidPolygons(
+      platforms,
+      Math.round(m.x * scale),
+      Math.round(m.y * scale),
+      48
+    );
+    return { ...m, x: clamped.x, y: clamped.y };
+  });
 
-  const zones: ResonanceZone[] = layout.zones.map((z) => ({
-    ...z,
-    x: Math.round(z.x * scale),
-    y: Math.round(z.y * scale),
-    r: Math.round(z.r * 1.15),
-  }));
+  const pillars: CoverPillar[] = layout.pillars.map((pil) => {
+    const rawCx = Math.round((pil.x + pil.w * 0.5) * scale);
+    const rawCy = Math.round((pil.y + pil.h * 0.5) * scale);
+    const clamped = clampIntoSolidPolygons(platforms, rawCx, rawCy, 56);
+    return {
+      ...pil,
+      x: Math.round(clamped.x - pil.w * 0.5),
+      y: Math.round(clamped.y - pil.h * 0.5),
+    };
+  });
 
+  const zones: ResonanceZone[] = layout.zones.map((z) => {
+    const clamped = clampIntoSolidPolygons(
+      platforms,
+      Math.round(z.x * scale),
+      Math.round(z.y * scale),
+      42
+    );
+    return {
+      ...z,
+      x: clamped.x,
+      y: clamped.y,
+      r: Math.round(z.r * 1.15),
+    };
+  });
+
+  const playerSpawn = clampIntoSolidPolygons(
+    platforms,
+    Math.round(layout.playerSpawn.x * scale),
+    Math.round(layout.playerSpawn.y * scale),
+    50
+  );
+
+  const enemySpawns: EnemySpawnPoint[] = layout.enemySpawns.map((s) => {
+    const clamped = clampIntoSolidPolygons(
+      platforms,
+      Math.round(s.x * scale),
+      Math.round(s.y * scale),
+      52
+    );
+    return { ...s, x: clamped.x, y: clamped.y };
+  });
+
+  const chTitles = chapter === 2 ? CHAPTER_2_TITLES[layout.archetype] : null;
   const expandedBase: Omit<StageLayout, 'canisters'> = {
     ...layout,
+    chapter,
+    name: chTitles ? chTitles.name : layout.name,
+    subtitle: chTitles ? chTitles.subtitle : layout.subtitle,
     worldW,
     worldH,
     platforms,
     mirrors,
     pillars,
     zones,
-    playerSpawn: {
-      x: Math.round(layout.playerSpawn.x * scale),
-      y: Math.round(layout.playerSpawn.y * scale),
-    },
-    enemySpawns: layout.enemySpawns.map((s) => ({
-      ...s,
-      x: Math.round(s.x * scale),
-      y: Math.round(s.y * scale),
-    })),
+    playerSpawn,
+    enemySpawns,
   };
 
   return {
@@ -1121,12 +1456,22 @@ function expandStageLayout(
   };
 }
 
-export function generateStage(chamberIndex: number, runSeed: number, isBoss: boolean): StageLayout {
-  const stageSeed = (runSeed ^ Math.imul(chamberIndex + 1, 0x85ebca6b) ^ (isBoss ? 0xc2b2ae35 : 0)) >>> 0;
+export function generateStage(
+  chamberIndex: number,
+  runSeed: number,
+  isBoss: boolean,
+  chapter: 1 | 2 = 1
+): StageLayout {
+  const stageSeed =
+    (runSeed ^
+      Math.imul(chamberIndex + 1, 0x85ebca6b) ^
+      Math.imul(chapter, 0x27d4eb2f) ^
+      (isBoss ? 0xc2b2ae35 : 0)) >>>
+    0;
   const rng = mulberry32(stageSeed);
-  const archetype = pickArchetype(chamberIndex, runSeed, isBoss);
+  const archetype = pickArchetype(chamberIndex, runSeed ^ Math.imul(chapter, 0x517cc1b7), isBoss);
 
-  let layout: Omit<StageLayout, 'canisters'>;
+  let layout: Omit<StageLayout, 'canisters' | 'chapter'>;
   switch (archetype) {
     case 'twin_islands':
       layout = buildTwinIslands(stageSeed, rng);
@@ -1144,15 +1489,11 @@ export function generateStage(chamberIndex: number, runSeed: number, isBoss: boo
       layout = buildBossSanctuary(stageSeed, rng);
       break;
   }
-  return expandStageLayout(layout, 1.32, rng, isBoss);
+  return expandStageLayout(layout, 1.32, rng, isBoss, chapter);
 }
 
 export function isPlatformActive(_kind: PlatformKind, _freq: Frequency): boolean {
   return true;
-}
-
-function pointInRect(x: number, y: number, r: PlatformRect, pad = 0): boolean {
-  return x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
 }
 
 export function isPointSupported(
@@ -1160,10 +1501,13 @@ export function isPointSupported(
   x: number,
   y: number,
   freq: Frequency,
-  pad = 10,
+  pad = 10
 ): boolean {
   for (const platform of layout.platforms) {
-    if (isPlatformActive(platform.kind, freq) && pointInRect(x, y, platform, pad)) {
+    if (!isPlatformActive(platform.kind, freq)) continue;
+    if (platform.polygon) {
+      if (pointNearPolygon(x, y, platform.polygon, pad)) return true;
+    } else if (pointInRect(x, y, platform, pad)) {
       return true;
     }
   }
@@ -1174,12 +1518,12 @@ export function isOnPhaseBridge(
   layout: StageLayout,
   x: number,
   y: number,
-  freq: Frequency,
+  freq: Frequency
 ): boolean {
   let onBridge = false;
   for (const platform of layout.platforms) {
     if (platform.kind === 'solid') {
-      if (pointInRect(x, y, platform, 0)) {
+      if (platform.polygon ? pointInPolygon(x, y, platform.polygon) : pointInRect(x, y, platform, 0)) {
         return false;
       }
     } else if (isPlatformActive(platform.kind, freq) && pointInRect(x, y, platform, 0)) {
@@ -1192,22 +1536,53 @@ export function isOnPhaseBridge(
 export function findNearestSolidPoint(
   layout: StageLayout,
   x: number,
-  y: number,
+  y: number
 ): { x: number; y: number } {
-  const inset = 28;
+  const inset = 30;
+  for (const platform of layout.platforms) {
+    if (platform.kind !== 'solid') continue;
+    if (platform.polygon) {
+      if (
+        pointInPolygon(x, y, platform.polygon) &&
+        minDistToPolygonEdge(x, y, platform.polygon).dist >= inset
+      ) {
+        return { x, y };
+      }
+    } else if (
+      x >= platform.x + inset &&
+      x <= platform.x + platform.w - inset &&
+      y >= platform.y + inset &&
+      y <= platform.y + platform.h - inset
+    ) {
+      return { x, y };
+    }
+  }
+
   let bestX = clamp(x, 140, layout.worldW - 140);
   let bestY = clamp(y, 140, layout.worldH - 140);
   let bestDistSq = Number.POSITIVE_INFINITY;
 
   for (const platform of layout.platforms) {
     if (platform.kind !== 'solid') continue;
-    const minX = platform.w > inset * 2 ? platform.x + inset : platform.x + platform.w * 0.5;
-    const maxX = platform.w > inset * 2 ? platform.x + platform.w - inset : platform.x + platform.w * 0.5;
-    const minY = platform.h > inset * 2 ? platform.y + inset : platform.y + platform.h * 0.5;
-    const maxY = platform.h > inset * 2 ? platform.y + platform.h - inset : platform.y + platform.h * 0.5;
-
-    const cx = clamp(x, minX, maxX);
-    const cy = clamp(y, minY, maxY);
+    let cx: number;
+    let cy: number;
+    if (platform.polygon) {
+      const edge = minDistToPolygonEdge(x, y, platform.polygon);
+      const centroid = getPolygonCentroid(platform.polygon);
+      const toCx = centroid.x - edge.cx;
+      const toCy = centroid.y - edge.cy;
+      const toLen = Math.hypot(toCx, toCy) || 1;
+      const pull = Math.min(inset, toLen * 0.45);
+      cx = edge.cx + (toCx / toLen) * pull;
+      cy = edge.cy + (toCy / toLen) * pull;
+    } else {
+      const minX = platform.w > inset * 2 ? platform.x + inset : platform.x + platform.w * 0.5;
+      const maxX = platform.w > inset * 2 ? platform.x + platform.w - inset : platform.x + platform.w * 0.5;
+      const minY = platform.h > inset * 2 ? platform.y + inset : platform.y + platform.h * 0.5;
+      const maxY = platform.h > inset * 2 ? platform.y + platform.h - inset : platform.y + platform.h * 0.5;
+      cx = clamp(x, minX, maxX);
+      cy = clamp(y, minY, maxY);
+    }
     const dx = cx - x;
     const dy = cy - y;
     const distSq = dx * dx + dy * dy;

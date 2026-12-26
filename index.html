@@ -17,6 +17,7 @@
           <span class="chap-room" id="hud-room">SYNAPTIC ANTECHAMBER</span>
           <span class="wave-pill" id="hud-wave">WAVE 1/2</span>
         </div>
+        <div class="hud-path-rail" id="hud-path-rail" aria-label="Chamber Progress"></div>
         <div class="hud-vitals">
           <div class="hp-box">
             <div class="hp-fill" id="bar-hp" style="width:100%"></div>
@@ -46,7 +47,10 @@
     <!-- BOSS HEALTH BAR -->
     <div class="boss-banner hidden" id="boss-bar">
       <div class="boss-title" id="boss-name">THE DEFAULT MODE</div>
-      <div class="boss-track"><div class="boss-fill" id="boss-fill" style="width:100%"></div></div>
+      <div class="boss-track">
+        <div class="boss-fill-trail" id="boss-fill-trail" style="width:100%"></div>
+        <div class="boss-fill" id="boss-fill" style="width:100%"></div>
+      </div>
     </div>
 
     <!-- BOTTOM-LEFT ROGUELIKE ACTIVE LOADOUT STRIP (4 VERBS + EGO DEATH CHARGE) -->

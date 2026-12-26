@@ -55,7 +55,7 @@ export const CHAPTERS: ChapterDef[] = [
   {
     num: 2, roman: 'II', name: 'THE CHRYSANTHEMUM', realm: 'MEMBRANE · STAINED-GLASS DOME',
     desc: 'The spinning floral mandala opens wide. The Mantis step out from behind the glass and greet you like an old friend.',
-    bossName: 'THE OBSERVER’S LENS', implemented: false
+    bossName: 'THE OBSERVER’S LENS', implemented: true
   },
   {
     num: 3, roman: 'III', name: 'THE PLAYROOM', realm: 'JEWEL CATHEDRAL · MACHINE ELVES',
@@ -221,3 +221,102 @@ export function buildSanctumEncounter(): EntityEncounter {
     ],
   };
 }
+
+export const CHAPTER_2_PATH: ChamberNode[] = [
+  { id: 0, type: 'combat',   title: 'THE STAINED MEMBRANE',     subtitle: 'Jade Glass & Blooming Petals', waves: 2 },
+  { id: 1, type: 'combat',   title: 'PETAL CLOISTER',           subtitle: 'Chromatic Lotuses & Glass Lancers', waves: 3 },
+  { id: 2, type: 'mantis',   title: 'BEYOND THE GLASS',         subtitle: 'Observation Dome — Mantis Observer' },
+  { id: 3, type: 'combat',   title: 'REFRACTORY NAVE',          subtitle: 'Cathedral Prism Corridors', waves: 3 },
+  { id: 4, type: 'miniboss', title: 'THE KALEIDOSCOPE WARDEN',  subtitle: 'Mid-Boss · Six-Vane Rose Gatekeeper', waves: 1 },
+  { id: 5, type: 'elf',      title: 'ORIGAMI BELFRY',           subtitle: 'Stained Belfry — Machine Elves' },
+  { id: 6, type: 'combat',   title: 'CHRYSANTHEMUM GARDEN',     subtitle: 'Living Mandala Courtyards', waves: 3 },
+  { id: 7, type: 'combat',   title: 'APEX GALLERY',             subtitle: 'High Dome · Final Trial', waves: 3 },
+  { id: 8, type: 'sanctum',  title: 'THE BLOOMING STILLNESS',   subtitle: 'Quiet Before The Observer Opens', },
+  { id: 9, type: 'boss',     title: 'THE OBSERVER’S LENS',      subtitle: 'Chapter II Boss · Living Cathedral Iris', waves: 1 },
+];
+
+export function getChapterPath(chapter: 1 | 2): ChamberNode[] {
+  return chapter === 2 ? CHAPTER_2_PATH : CHAPTER_1_PATH;
+}
+
+export function buildCh2ArrivalLog(): EntityEncounter {
+  return {
+    id: 'ch2_arrival',
+    speaker: 'MEMORY NOTE // CHRYSANTHEMUM',
+    subtitle: 'CHAPTER II · THROUGH THE MEMBRANE',
+    portrait: 2,
+    accent: '#34f5a8',
+    lines: [
+      'The white Waiting Room peels open like stained glass. Beneath your boots, a massive jade-and-gold chrysanthemum turns slowly in the dark.',
+      'The monsters here hit harder and move in tighter mandalas—try linking packs with Empathogen Cast shots and Prism crystals so every strike echoes through the room.',
+      'At the top of the dome waits The Observer’s Lens. Break through its iris phases to seal another organ or extract with a massive bonus.',
+    ],
+    choices: [
+      {
+        label: 'Step into the Stained Membrane.',
+        tag: 'ENTER CHAPTER II',
+        alignmentDelta: 1,
+        followup: '',
+      },
+    ],
+  };
+}
+
+export function buildCh2MantisEncounter(loopIndex = 1): EntityEncounter {
+  return {
+    id: 'mantis_ch2',
+    speaker: 'MANTIS OBSERVER // #409',
+    subtitle:
+      loopIndex > 1
+        ? `CH. II · LOOP ${loopIndex} · DOME OBSERVATION`
+        : 'CH. II · OUT FROM BEHIND THE GLASS',
+    portrait: 0,
+    accent: '#34f5a8',
+    lines: [
+      'There is no glass separating you now. The tall green Mantis stands calmly under the emerald stained-glass arch, clicking softly as rose-gold light washes over its arms.',
+      '"Good. You made it past your own Default Mode. That part of you hates letting go."',
+      '"The Observer’s Lens watches everything in here. Let me make one more calibration before you climb to the dome."',
+    ],
+    choices: [
+      {
+        label: 'Accept another calibration from the Mantis.',
+        tag: 'OPEN MANTIS BLESSINGS (3 UNIQUE)',
+        alignmentDelta: 1,
+        grantTraces: 35,
+        followup: '',
+      },
+    ],
+  };
+}
+
+export function buildCh2ElfEncounter(ignoreRoll: boolean, loopIndex = 1): EntityEncounter {
+  return {
+    id: ignoreRoll ? 'elf_ch2_quiet' : 'elf_ch2_belfry',
+    speaker: ignoreRoll ? 'MACHINE ELVES // BELFRY CHOIR' : 'MACHINE ELF // BELFRY JESTER',
+    subtitle:
+      loopIndex > 1
+        ? `CH. II · LOOP ${loopIndex} · ORIGAMI BELFRY`
+        : 'CH. II · ORIGAMI BELFRY',
+    portrait: 1,
+    accent: '#ffd447',
+    ignored: ignoreRoll,
+    lines: ignoreRoll
+      ? [
+          'High up among the stained-glass ribs, the Machine Elves are weaving gold light into impossible humming flowers. They drop three glowing toys down to your ledge without missing a note.',
+        ]
+      : [
+          '"OH! You broke the white room! We LOVE when someone breaks the white room!" The jeweled mask does a joyful flip inside a ring of emerald glass.',
+          '"Grab a bigger toy—the big eye upstairs blinks lasers if you stare straight at it!"',
+        ],
+    choices: [
+      {
+        label: 'Claim one of the glowing belfry gifts.',
+        tag: 'OPEN MACHINE ELF BLESSINGS (3 UNIQUE)',
+        alignmentDelta: 2,
+        grantTraces: 40,
+        followup: '',
+      },
+    ],
+  };
+}
+

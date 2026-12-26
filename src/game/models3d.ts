@@ -163,427 +163,237 @@ export function setGroupHitFlash(root: THREE.Object3D, amt: number): void {
 }
 
 /**
- * Procedural 1024x1024 Painted Flagstone Floor Texture (Lucid Moonlit Alabaster vs. Hyperspace Velvet-Gold)
- * Features deep beveled flagstones, hairline cracks, corner obsidian/brass rivets,
- * recessed luminous circuit conduits / geometric filigree, and painterly gouache shading.
+ * Procedural 512x512 seamless tileable Voronoi organic flagstone floor texture.
+ * Ch I: Slate-teal alabaster (Lucid) vs. Velvet-violet obsidian (Hyperspace).
+ * Ch II: Emerald-jade terrazzo (Lucid) vs. Royal amethyst & rose-gold stained glass (Hyperspace).
  */
-export function createPaintedFloorTexture(freq: Frequency): THREE.CanvasTexture {
-  const size = 1024;
+export function createPaintedFloorTexture(
+  freq: Frequency,
+  chapter: 1 | 2 = 1
+): THREE.CanvasTexture {
+  const size = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
   const isLucid = freq === 'lucid';
+  const isCh2 = chapter === 2;
 
   const hash = (n: number): number => {
     const v = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
     return v - Math.floor(v);
   };
 
-  // Deep recessed mortar bed
-  ctx.fillStyle = isLucid ? '#243548' : '#110621';
-  ctx.fillRect(0, 0, size, size);
+  // Jittered 5x5 toroidal Voronoi seed grid (only 3x3 neighbor checks per pixel = very fast!)
+  const gridN = isCh2 ? 6 : 5;
+  const cellSize = size / gridN;
+  const seedsX = new Float32Array(gridN * gridN);
+  const seedsY = new Float32Array(gridN * gridN);
+  const cellTone = new Float32Array(gridN * gridN);
+  const cellTint = new Float32Array(gridN * gridN);
 
-  const cols = 4;
-  const step = size / cols;
+  const seedSalt = isCh2 ? 71.3 : 19.7;
+  for (let gy = 0; gy < gridN; gy++) {
+    for (let gx = 0; gx < gridN; gx++) {
+      const idx = gy * gridN + gx;
+      const jx = 0.16 + hash(idx * 17.3 + seedSalt) * 0.68;
+      const jy = 0.16 + hash(idx * 31.1 + seedSalt + 4.9) * 0.68;
+      seedsX[idx] = (gx + jx) * cellSize;
+      seedsY[idx] = (gy + jy) * cellSize;
+      cellTone[idx] = hash(idx * 43.7 + seedSalt + 11.2);
+      cellTint[idx] = hash(idx * 61.9 + seedSalt + 23.4);
+    }
+  }
 
-  // 1. Beveled sculpted flagstones with directional painterly shading
-  for (let gx = 0; gx < cols; gx++) {
-    for (let gy = 0; gy < cols; gy++) {
-      const seed = gx * 17.3 + gy * 31.7;
-      const frac = hash(seed);
-      const frac2 = hash(seed + 9.4);
-      const x = gx * step;
-      const y = gy * step;
-      const pad = 6;
-      const tw = step - pad * 2;
-      const th = step - pad * 2;
-      const tx = x + pad;
-      const ty = y + pad;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const mortarWidth = isCh2 ? 3.2 : 3.8;
+  const bevelWidth = isCh2 ? 10.5 : 13.0;
 
-      // Drop-shadow mortar recess
-      ctx.fillStyle = 'rgba(4, 3, 10, 0.72)';
-      ctx.fillRect(tx - 2, ty - 2, tw + 5, th + 5);
+  for (let y = 0; y < size; y++) {
+    const gy = Math.floor(y / cellSize);
+    for (let x = 0; x < size; x++) {
+      const gx = Math.floor(x / cellSize);
+      let d1 = 1e9;
+      let d2 = 1e9;
+      let bestIdx = 0;
+      let bestDx = 0;
+      let bestDy = 0;
 
-      // Directional painterly stone gradient (top-left warm/lit -> bottom-right cool/shaded)
-      const grad = ctx.createLinearGradient(tx, ty, tx + tw, ty + th);
-      if (isLucid) {
-        const lum = Math.round(154 + frac * 30);
-        const shift = Math.round((frac2 - 0.5) * 12);
-        grad.addColorStop(0, `rgb(${lum + 10 + shift}, ${lum + 22 + shift}, ${lum + 34})`);
-        grad.addColorStop(0.55, `rgb(${lum - 4 + shift}, ${lum + 10 + shift}, ${lum + 24})`);
-        grad.addColorStop(1, `rgb(${lum - 24}, ${lum - 10}, ${lum + 6})`);
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = (gy + oy + gridN) % gridN;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = (gx + ox + gridN) % gridN;
+          const idx = ny * gridN + nx;
+          let dx = seedsX[idx] - x;
+          let dy = seedsY[idx] - y;
+          if (dx > size * 0.5) dx -= size;
+          else if (dx < -size * 0.5) dx += size;
+          if (dy > size * 0.5) dy -= size;
+          else if (dy < -size * 0.5) dy += size;
+          const d = Math.sqrt(dx * dx + dy * dy);
+          if (d < d1) {
+            d2 = d1;
+            d1 = d;
+            bestIdx = idx;
+            bestDx = dx;
+            bestDy = dy;
+          } else if (d < d2) {
+            d2 = d;
+          }
+        }
+      }
+
+      const edgeDist = d2 - d1;
+      const tone = cellTone[bestIdx];
+      const tint = cellTint[bestIdx];
+      // Subtle mineral speckle
+      const grain = (hash(x * 0.93 + y * 1.77 + bestIdx * 3.1) - 0.5) * 14;
+      // Directional facet bevel based on seed-to-pixel vector
+      const slope = Math.max(-1, Math.min(1, (-bestDx * 0.65 - bestDy * 0.75) / (cellSize * 0.48)));
+
+      let r = 0;
+      let g = 0;
+      let b = 0;
+
+      if (!isCh2) {
+        if (isLucid) {
+          r = 128 + tone * 34 + (tint - 0.5) * 16 + slope * 14 + grain * 0.55;
+          g = 148 + tone * 34 + (tint - 0.5) * 10 + slope * 15 + grain * 0.55;
+          b = 166 + tone * 30 + (0.5 - tint) * 12 + slope * 16 + grain * 0.6;
+        } else {
+          r = 34 + tone * 26 + tint * 18 + slope * 10 + grain * 0.45;
+          g = 14 + tone * 14 + (1 - tint) * 10 + slope * 6 + grain * 0.35;
+          b = 64 + tone * 36 + tint * 16 + slope * 14 + grain * 0.55;
+        }
       } else {
-        const r = Math.round(38 + frac * 22);
-        const g = Math.round(14 + frac * 14);
-        const b = Math.round(70 + frac * 32);
-        grad.addColorStop(0, `rgb(${r + 16}, ${g + 8}, ${b + 20})`);
-        grad.addColorStop(0.55, `rgb(${r}, ${g}, ${b})`);
-        grad.addColorStop(1, `rgb(${Math.max(12, r - 18)}, ${Math.max(6, g - 8)}, ${Math.max(24, b - 24)})`);
-      }
-      ctx.fillStyle = grad;
-      ctx.fillRect(tx, ty, tw, th);
-
-      // Inner chamfered bevel plate
-      const inset = 14;
-      ctx.strokeStyle = isLucid ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 210, 76, 0.11)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(tx + inset, ty + inset, tw - inset * 2, th - inset * 2);
-
-      // Sunlit top-left crisp highlight bevel
-      ctx.strokeStyle = isLucid ? 'rgba(255, 255, 255, 0.44)' : 'rgba(255, 210, 76, 0.30)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(tx + 2, ty + th - 2);
-      ctx.lineTo(tx + 2, ty + 2);
-      ctx.lineTo(tx + tw - 2, ty + 2);
-      ctx.stroke();
-
-      // Deep bottom-right bevel shadow
-      ctx.strokeStyle = isLucid ? 'rgba(8, 16, 30, 0.56)' : 'rgba(5, 1, 12, 0.75)';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(tx + tw - 1, ty + 2);
-      ctx.lineTo(tx + tw - 1, ty + th - 1);
-      ctx.lineTo(tx + 2, ty + th - 1);
-      ctx.stroke();
-
-      // 2. Hairline stone cracks with subtle lit edge
-      if (frac > 0.24) {
-        const startCorner = Math.floor(frac2 * 4);
-        let cx = tx + (startCorner % 2 === 0 ? 22 + frac * 40 : tw - 22 - frac * 40);
-        let cy = ty + (startCorner < 2 ? 12 : th - 12);
-        const dirX = startCorner % 2 === 0 ? 1 : -1;
-        const dirY = startCorner < 2 ? 1 : -1;
-
-        const pts: Array<[number, number]> = [[cx, cy]];
-        const segs = 4 + Math.floor(frac * 3);
-        for (let s = 0; s < segs; s++) {
-          cx += dirX * (12 + hash(seed + s * 3.1) * 24);
-          cy += dirY * (8 + hash(seed + s * 7.3) * 22);
-          pts.push([cx, cy]);
-        }
-
-        // Lit micro-ridge along crack
-        ctx.strokeStyle = isLucid ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 210, 76, 0.14)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0] + 1.5, pts[0][1] + 1.5);
-        for (let s = 1; s < pts.length; s++) {
-          ctx.lineTo(pts[s][0] + 1.5, pts[s][1] + 1.5);
-        }
-        ctx.stroke();
-
-        // Dark hairline fissure
-        ctx.strokeStyle = isLucid ? 'rgba(10, 18, 32, 0.58)' : 'rgba(6, 2, 14, 0.78)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let s = 1; s < pts.length; s++) {
-          ctx.lineTo(pts[s][0], pts[s][1]);
-        }
-        ctx.stroke();
-
-        // Small offshoot branch crack
-        if (pts.length >= 3) {
-          const bx = pts[2][0];
-          const by = pts[2][1];
-          ctx.beginPath();
-          ctx.moveTo(bx, by);
-          ctx.lineTo(bx + dirX * 16, by - dirY * 10);
-          ctx.lineTo(bx + dirX * 26, by - dirY * 14);
-          ctx.stroke();
+        if (isLucid) {
+          // Chapter II Lucid: deep emerald-jade & sea-glass terrazzo with warm alabaster shards
+          r = 30 + tone * 36 + (tint > 0.78 ? 38 : tint * 14) + slope * 14 + grain * 0.5;
+          g = 94 + tone * 46 + (tint > 0.78 ? 22 : (1 - tint) * 18) + slope * 18 + grain * 0.55;
+          b = 82 + tone * 34 + tint * 20 + slope * 14 + grain * 0.5;
+        } else {
+          // Chapter II Hyperspace: royal amethyst & rose-gold stained glass
+          const isRosePane = tint > 0.72;
+          const isTealPane = tint < 0.24;
+          if (isRosePane) {
+            r = 86 + tone * 36 + slope * 14 + grain * 0.4;
+            g = 26 + tone * 20 + slope * 9 + grain * 0.35;
+            b = 68 + tone * 32 + slope * 12 + grain * 0.4;
+          } else if (isTealPane) {
+            r = 22 + tone * 18 + slope * 9 + grain * 0.35;
+            g = 58 + tone * 32 + slope * 14 + grain * 0.45;
+            b = 76 + tone * 32 + slope * 15 + grain * 0.45;
+          } else {
+            r = 52 + tone * 28 + slope * 12 + grain * 0.4;
+            g = 18 + tone * 16 + slope * 8 + grain * 0.35;
+            b = 84 + tone * 38 + slope * 15 + grain * 0.5;
+          }
         }
       }
 
-      // 3. Corner Obsidian / Brass Rivets
-      const rOff = 19;
-      const rivets: Array<[number, number]> = [
-        [tx + rOff, ty + rOff],
-        [tx + tw - rOff, ty + rOff],
-        [tx + rOff, ty + th - rOff],
-        [tx + tw - rOff, ty + th - rOff],
-      ];
-      for (const [rx, ry] of rivets) {
-        // Dark obsidian socket
-        ctx.fillStyle = '#07060e';
-        ctx.beginPath();
-        ctx.arc(rx, ry, 5.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Rivet head (brushed steel/obsidian in Lucid, burnished brass/gold in Hyperspace)
-        ctx.fillStyle = isLucid ? '#2e4158' : '#b8821c';
-        ctx.beginPath();
-        ctx.arc(rx, ry, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Specular highlight dot
-        ctx.fillStyle = isLucid ? 'rgba(180, 240, 255, 0.72)' : 'rgba(255, 232, 130, 0.88)';
-        ctx.beginPath();
-        ctx.arc(rx - 1.1, ry - 1.1, 1.3, 0, Math.PI * 2);
-        ctx.fill();
+      if (edgeDist < mortarWidth) {
+        // Recessed stone seam (subtle luminous gold/teal lead came in Chapter II!)
+        if (isCh2) {
+          if (isLucid) {
+            r = 16;
+            g = 38;
+            b = 34;
+          } else {
+            r = 132;
+            g = 92;
+            b = 58;
+          }
+        } else if (isLucid) {
+          r = 28;
+          g = 42;
+          b = 56;
+        } else {
+          r = 14;
+          g = 5;
+          b = 26;
+        }
+      } else if (edgeDist < bevelWidth) {
+        const bFrac = (edgeDist - mortarWidth) / (bevelWidth - mortarWidth);
+        const shade = 0.72 + bFrac * 0.32 + (bFrac > 0.78 ? 0.08 : 0);
+        r *= shade;
+        g *= shade;
+        b *= shade;
       }
+
+      const off = (y * size + x) * 4;
+      data[off] = Math.max(0, Math.min(255, Math.round(r)));
+      data[off + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      data[off + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      data[off + 3] = 255;
     }
   }
+  ctx.putImageData(img, 0, 0);
 
-  // 4. Subtle gouache brushwork & mineral grain across entire 1024x1024 canvas
-  for (let i = 0; i < 2400; i++) {
-    const x = (i * 193 + (i % 19) * 37) % size;
-    const y = (i * 117 + (i % 23) * 29) % size;
-    const w = 5 + (i % 14);
-    const h = 2 + (i % 5);
-    ctx.fillStyle = isLucid
-      ? i % 3 === 0
-        ? 'rgba(255, 255, 255, 0.055)'
-        : i % 5 === 0
-        ? 'rgba(0, 229, 255, 0.035)'
-        : 'rgba(10, 22, 40, 0.055)'
-      : i % 3 === 0
-      ? 'rgba(255, 42, 157, 0.065)'
-      : i % 5 === 0
-      ? 'rgba(255, 210, 76, 0.045)'
-      : 'rgba(5, 1, 14, 0.11)';
-    ctx.fillRect(x, y, w, h);
+  // Subtle hairline gouache cracks across random stones
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 18; i++) {
+    let cx = hash(i * 19.3 + seedSalt) * size;
+    let cy = hash(i * 41.7 + seedSalt) * size;
+    ctx.strokeStyle = isCh2
+      ? isLucid
+        ? 'rgba(232, 212, 160, 0.22)'
+        : 'rgba(255, 198, 130, 0.28)'
+      : isLucid
+        ? 'rgba(12, 24, 38, 0.28)'
+        : 'rgba(255, 210, 76, 0.14)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < 4; s++) {
+      cx += (hash(i * 13 + s * 5.7) - 0.5) * 34;
+      cy += (hash(i * 29 + s * 9.3) - 0.5) * 34;
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
   }
 
-  // 5. Recessed Glowing Clinical Circuit Channels (Lucid) vs. Magenta-Gold Geometric Filigree (Hyperspace)
-  const drawConduitPath = (
-    points: Array<[number, number]>,
-    coreColor: string,
-    glowColor: string,
-    coreWidth = 2.4,
-    closed = false
-  ) => {
-    const trace = () => {
-      ctx.beginPath();
-      ctx.moveTo(points[0][0], points[0][1]);
-      for (let i = 1; i < points.length; i++) {
-        ctx.lineTo(points[i][0], points[i][1]);
-      }
-      if (closed) ctx.closePath();
-    };
-
-    // Outer trench recess
-    ctx.strokeStyle = isLucid ? 'rgba(6, 18, 30, 0.78)' : 'rgba(8, 2, 18, 0.86)';
-    ctx.lineWidth = coreWidth + 5;
-    ctx.lineJoin = 'miter';
-    trace();
-    ctx.stroke();
-
-    // Soft glowing bloom
-    ctx.strokeStyle = glowColor;
-    ctx.lineWidth = coreWidth + 2.5;
-    trace();
-    ctx.stroke();
-
-    // Crisp luminous inner filament
-    ctx.strokeStyle = coreColor;
-    ctx.lineWidth = coreWidth;
-    trace();
-    ctx.stroke();
-  };
-
-  const drawNode = (nx: number, ny: number, radius: number, coreCol: string, ringCol: string) => {
-    ctx.fillStyle = isLucid ? '#07131e' : '#0b0316';
-    ctx.beginPath();
-    ctx.arc(nx, ny, radius + 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = ringCol;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(nx, ny, radius, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = coreCol;
-    ctx.beginPath();
-    ctx.arc(nx, ny, radius * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-  };
-
-  if (isLucid) {
-    const cyan = 'rgba(0, 240, 255, 0.75)';
-    const teal = 'rgba(16, 224, 192, 0.65)';
-    const cyanGlow = 'rgba(0, 229, 255, 0.22)';
-
-    // Seamless edge-wrapping clinical bus channels along tile quarter-lines
-    drawConduitPath(
-      [
-        [36, 36],
-        [size - 36, 36],
-        [size - 36, size - 36],
-        [36, size - 36],
-      ],
-      cyan,
-      cyanGlow,
-      2.4,
-      true
-    );
-
-    // Chamfered internal cross-traces connecting tile edges seamlessly
-    drawConduitPath(
-      [
-        [0, step * 2],
-        [step - 42, step * 2],
-        [step, step * 2 - 42],
-        [step * 3, step * 2 - 42],
-        [step * 3 + 42, step * 2],
-        [size, step * 2],
-      ],
-      teal,
-      cyanGlow,
-      2.0
-    );
-    drawConduitPath(
-      [
-        [step * 2, 0],
-        [step * 2, step - 42],
-        [step * 2 + 42, step],
-        [step * 2 + 42, step * 3],
-        [step * 2, step * 3 + 42],
-        [step * 2, size],
-      ],
-      teal,
-      cyanGlow,
-      2.0
-    );
-
-    // Central clinical relay ring
-    ctx.strokeStyle = 'rgba(6, 18, 30, 0.78)';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.arc(size / 2, size / 2, 68, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = cyan;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(size / 2, size / 2, 68, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Circuit junction terminals
-    for (const [nx, ny] of [
-      [36, 36],
-      [size - 36, 36],
-      [36, size - 36],
-      [size - 36, size - 36],
-      [step, step * 2 - 42],
-      [step * 3, step * 2 - 42],
-      [step * 2 + 42, step],
-      [step * 2 + 42, step * 3],
-    ] as Array<[number, number]>) {
-      drawNode(nx, ny, 7, '#c6ff00', '#00f0ff');
-    }
-  } else {
-    const gold = 'rgba(255, 210, 76, 0.8)';
-    const magenta = 'rgba(255, 42, 157, 0.72)';
-    const hyperGlow = 'rgba(255, 42, 157, 0.25)';
-    const goldGlow = 'rgba(255, 210, 76, 0.22)';
-
-    // Outer double sacred-geometry gold & magenta border frame
-    drawConduitPath(
-      [
-        [32, 32],
-        [size - 32, 32],
-        [size - 32, size - 32],
-        [32, size - 32],
-      ],
-      gold,
-      goldGlow,
-      2.6,
-      true
-    );
-    drawConduitPath(
-      [
-        [52, 52],
-        [size - 52, 52],
-        [size - 52, size - 52],
-        [52, size - 52],
-      ],
-      magenta,
-      hyperGlow,
-      1.8,
-      true
-    );
-
-    // Center diamond & rotated square sacred filigree
+  // Subtle organic sacred-geometry inlay (delicate, non-grid!)
+  if (isCh2) {
+    // Chapter II: Chrysanthemum filigree rosette in warm rose-gold / jade-gold
     const mid = size / 2;
-    const dR = 175;
-    drawConduitPath(
-      [
-        [mid, mid - dR],
-        [mid + dR, mid],
-        [mid, mid + dR],
-        [mid - dR, mid],
-      ],
-      gold,
-      goldGlow,
-      2.2,
-      true
-    );
-    const sR = 124;
-    drawConduitPath(
-      [
-        [mid - sR, mid - sR],
-        [mid + sR, mid - sR],
-        [mid + sR, mid + sR],
-        [mid - sR, mid + sR],
-      ],
-      magenta,
-      hyperGlow,
-      2.0,
-      true
-    );
-
-    // Seamless cross conduits connecting across tile edges
-    drawConduitPath(
-      [
-        [0, mid],
-        [mid - dR, mid],
-      ],
-      gold,
-      goldGlow,
-      2.0
-    );
-    drawConduitPath(
-      [
-        [mid + dR, mid],
-        [size, mid],
-      ],
-      gold,
-      goldGlow,
-      2.0
-    );
-    drawConduitPath(
-      [
-        [mid, 0],
-        [mid, mid - dR],
-      ],
-      gold,
-      goldGlow,
-      2.0
-    );
-    drawConduitPath(
-      [
-        [mid, mid + dR],
-        [mid, size],
-      ],
-      gold,
-      goldGlow,
-      2.0
-    );
-
-    for (const [nx, ny] of [
-      [32, 32],
-      [size - 32, 32],
-      [32, size - 32],
-      [size - 32, size - 32],
-      [mid, mid - dR],
-      [mid + dR, mid],
-      [mid, mid + dR],
-      [mid - dR, mid],
-    ] as Array<[number, number]>) {
-      drawNode(nx, ny, 8, '#ffd24c', '#ff2a9d');
+    const petalCount = 12;
+    ctx.strokeStyle = isLucid ? 'rgba(238, 206, 134, 0.38)' : 'rgba(255, 184, 148, 0.44)';
+    ctx.lineWidth = 2.0;
+    for (let p = 0; p < petalCount; p++) {
+      const a = (p * Math.PI * 2) / petalCount;
+      ctx.beginPath();
+      ctx.ellipse(
+        mid + Math.cos(a) * 68,
+        mid + Math.sin(a) * 68,
+        54,
+        18,
+        a,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
     }
+    ctx.strokeStyle = isLucid ? 'rgba(126, 255, 208, 0.32)' : 'rgba(255, 214, 120, 0.38)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(mid, mid, 148, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(mid, mid, 198, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // Chapter I: Subtle concentric ritual rings & hairline compass arc (breaks up tiling softly)
+    const mid = size / 2;
+    ctx.strokeStyle = isLucid ? 'rgba(0, 229, 255, 0.22)' : 'rgba(255, 210, 76, 0.24)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(mid, mid, 132, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = isLucid ? 'rgba(198, 255, 0, 0.14)' : 'rgba(255, 42, 157, 0.18)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(mid, mid, 186, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -1058,7 +868,11 @@ export type EnemyKind =
   | 'sentinel'
   | 'mortar'
   | 'stalker'
+  | 'lotus'
+  | 'warden'
   | 'boss';
+
+export type BossVariant = 'ch1_miniboss' | 'ch1_boss' | 'ch2_miniboss' | 'ch2_boss';
 
 export interface EnemyRig3D {
   root: THREE.Group;
@@ -1066,7 +880,20 @@ export interface EnemyRig3D {
   setArmor: (ratio: number) => void;
 }
 
-export function createEnemyRig3D(kind: EnemyKind, freq: Frequency, isMiniboss = false): EnemyRig3D {
+export function createEnemyRig3D(
+  kind: EnemyKind,
+  freq: Frequency,
+  bossVariantArg: BossVariant | boolean = false
+): EnemyRig3D {
+  const bossVariant: BossVariant | null =
+    typeof bossVariantArg === 'string'
+      ? bossVariantArg
+      : bossVariantArg
+        ? 'ch1_miniboss'
+        : kind === 'boss'
+          ? 'ch1_boss'
+          : null;
+  const isMiniboss = bossVariant === 'ch1_miniboss';
   const root = new THREE.Group();
   const isH = freq === 'hyperspace';
   const primary = isH ? 0xff2a9d : 0x00e5ff;
@@ -1848,6 +1675,325 @@ export function createEnemyRig3D(kind: EnemyKind, freq: Frequency, isMiniboss = 
     });
   }
 
+  // CHAPTER II ENEMY: STAINED LOTUS — Floating Chrysanthemum Turret with blooming stained-glass petals
+  if (kind === 'lotus') {
+    const lotusGroup = new THREE.Group();
+    lotusGroup.position.y = 22;
+    root.add(lotusGroup);
+
+    const jadeMat = createHadesMaterial({
+      baseColor: isH ? 0xc23878 : 0x168e74,
+      shadowColor: isH ? 0x2c0a24 : 0x062420,
+      rimColor: isH ? 0xffd280 : 0x8dffdb,
+      rimStrength: 1.0,
+    });
+    const goldMat = createHadesMaterial({
+      baseColor: 0xffc680,
+      shadowColor: 0x5c3416,
+      rimColor: 0xffffff,
+      emissiveColor: isH ? 0xff70a8 : 0x45f2c2,
+      emissiveStrength: 0.35,
+    });
+
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(12, 0),
+      new THREE.MeshBasicMaterial({ color: isH ? 0xff9ec8 : 0x7effdc })
+    );
+    addInkOutline(core, 0.85, 0x0c0a12);
+    lotusGroup.add(core);
+
+    const petals: THREE.Group[] = [];
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8;
+      const pivot = new THREE.Group();
+      pivot.rotation.y = a;
+      const petal = new THREE.Mesh(new THREE.ConeGeometry(6.5, 22, 4), i % 2 === 0 ? jadeMat : goldMat);
+      petal.scale.set(1.0, 1.0, 0.36);
+      petal.position.set(0, 6, 13);
+      petal.rotation.x = 0.55;
+      addInkOutline(petal, 0.55);
+      pivot.add(petal);
+      lotusGroup.add(pivot);
+      petals.push(pivot);
+    }
+
+    const baseHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(21, 1.4, 6, 16),
+      new THREE.MeshBasicMaterial({ color: isH ? 0xffb894 : 0x6dffcf })
+    );
+    baseHalo.rotation.x = Math.PI / 2;
+    baseHalo.position.y = -8;
+    lotusGroup.add(baseHalo);
+
+    return wrapRig((time, _dt, _speed, telegraph) => {
+      lotusGroup.position.y = 22 + Math.sin(time * 3.1) * 4.5;
+      lotusGroup.rotation.y = time * (0.65 + telegraph * 1.6);
+      const bloom = 0.1 + telegraph * 0.65 + Math.sin(time * 2.5) * 0.06;
+      for (let i = 0; i < petals.length; i++) {
+        petals[i].rotation.x = bloom;
+      }
+      baseHalo.rotation.z = -time * 1.4;
+      const s = 1 + telegraph * 0.25;
+      core.scale.setScalar(s);
+    });
+  }
+
+  // CHAPTER II ENEMY: EMERALD WARDEN — Cathedral Shield-Lancer with stained-glass pavise & golden spear
+  if (kind === 'warden') {
+    const body = new THREE.Group();
+    body.position.y = 4;
+    root.add(body);
+
+    const armorMat = createHadesMaterial({
+      baseColor: isH ? 0x441c58 : 0x154d48,
+      shadowColor: isH ? 0x12061c : 0x051816,
+      rimColor: isH ? 0xffbe90 : 0x76ffd2,
+      rimStrength: 1.0,
+    });
+    const brassMat = createHadesMaterial({
+      baseColor: 0xe6a870,
+      shadowColor: 0x4a2414,
+      rimColor: 0xfff0d0,
+      rimStrength: 0.9,
+    });
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(14, 10, 38, 6), armorMat);
+    torso.position.y = 24;
+    torso.castShadow = true;
+    addInkOutline(torso, 1.0);
+    body.add(torso);
+
+    const helm = new THREE.Mesh(new THREE.ConeGeometry(10, 22, 4), brassMat);
+    helm.position.y = 50;
+    addInkOutline(helm, 0.85);
+    body.add(helm);
+
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(9, 2.5, 4),
+      new THREE.MeshBasicMaterial({ color: isH ? 0xff6da8 : 0x6cffd4 })
+    );
+    visor.position.set(0, 46, 7.5);
+    body.add(visor);
+
+    // Floating stained-glass cathedral shield in left flank
+    const shieldPivot = new THREE.Group();
+    shieldPivot.position.set(-16, 26, 8);
+    const shield = new THREE.Mesh(new THREE.OctahedronGeometry(16, 0), armorMat);
+    shield.scale.set(0.28, 1.35, 0.95);
+    addInkOutline(shield, 0.95, 0xffd6a0);
+    shieldPivot.add(shield);
+    const shieldGem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(5.5, 0),
+      new THREE.MeshBasicMaterial({ color: isH ? 0xff85b8 : 0x76ffcf })
+    );
+    shieldGem.position.set(-3.5, 0, 0);
+    shieldPivot.add(shieldGem);
+    body.add(shieldPivot);
+
+    // Heavy right-hand rose-gold lance
+    const lancePivot = new THREE.Group();
+    lancePivot.position.set(16, 28, 4);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.4, 52, 6), brassMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.z = 16;
+    addInkOutline(shaft, 0.65);
+    lancePivot.add(shaft);
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(4.8, 16, 4),
+      new THREE.MeshBasicMaterial({ color: isH ? 0xffd4a0 : 0x8cffdf })
+    );
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 44;
+    lancePivot.add(tip);
+    body.add(lancePivot);
+
+    return wrapRig((time, _dt, speed, telegraph) => {
+      body.position.y = 4 + (speed > 15 ? Math.abs(Math.sin(time * 9)) * 3.0 : Math.sin(time * 2.4) * 1.4);
+      lancePivot.position.z = 4 - telegraph * 12;
+      lancePivot.rotation.x = -telegraph * 0.14;
+      shieldPivot.position.x = -16 + telegraph * 4;
+      shieldPivot.rotation.y = telegraph * 0.25 + Math.sin(time * 2.2) * 0.08;
+    });
+  }
+
+  // CHAPTER II MID-BOSS: THE KALEIDOSCOPE WARDEN — Stained-Glass Tri-Ring Mandala Sentinel
+  if (bossVariant === 'ch2_miniboss') {
+    const kGroup = new THREE.Group();
+    kGroup.position.y = 36;
+    root.add(kGroup);
+
+    const jadeMat = createHadesMaterial({
+      baseColor: 0x16806c,
+      shadowColor: 0x05221c,
+      rimColor: 0x8cffdb,
+      rimStrength: 1.15,
+    });
+    const roseGoldMat = createHadesMaterial({
+      baseColor: 0xe6a078,
+      shadowColor: 0x4c2018,
+      rimColor: 0xfff0d4,
+      emissiveColor: 0xff9478,
+      emissiveStrength: 0.35,
+    });
+
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(26, 0), jadeMat);
+    core.scale.set(1.0, 1.35, 1.0);
+    core.castShadow = true;
+    addInkOutline(core, 1.3, 0xffe4b8);
+    kGroup.add(core);
+
+    const heart = new THREE.Mesh(
+      new THREE.OctahedronGeometry(12, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffb894 })
+    );
+    heart.position.set(0, 0, 18);
+    kGroup.add(heart);
+
+    const rings: THREE.Mesh[] = [];
+    const ringSpecs: Array<[number, number, number]> = [
+      [42, 2.2, 0x7effcf],
+      [54, 1.8, 0xff8ab8],
+      [66, 1.6, 0xffd68a],
+    ];
+    for (const [r, tube, col] of ringSpecs) {
+      const m = new THREE.Mesh(
+        new THREE.TorusGeometry(r, tube, 6, 8),
+        new THREE.MeshBasicMaterial({ color: col })
+      );
+      kGroup.add(m);
+      rings.push(m);
+    }
+
+    const shards: THREE.Mesh[] = [];
+    for (let i = 0; i < 6; i++) {
+      const s = new THREE.Mesh(new THREE.ConeGeometry(7, 26, 4), i % 2 === 0 ? roseGoldMat : jadeMat);
+      addInkOutline(s, 0.7);
+      kGroup.add(s);
+      shards.push(s);
+    }
+
+    return wrapRig((time, _dt, _spd, telegraph) => {
+      kGroup.position.y = 36 + Math.sin(time * 2.4) * 6;
+      rings[0].rotation.set(time * 0.9, time * 0.6, 0);
+      rings[1].rotation.set(-time * 0.7, 0.4, time * 0.8);
+      rings[2].rotation.set(0.5, -time * 0.55, -time * 0.65);
+      const radius = 56 + telegraph * 16;
+      for (let i = 0; i < shards.length; i++) {
+        const a = time * (1.2 + telegraph * 1.4) + (i * Math.PI * 2) / shards.length;
+        shards[i].position.set(Math.cos(a) * radius, Math.sin(time * 3 + i) * 8, Math.sin(a) * radius);
+        shards[i].rotation.y = -a;
+        shards[i].rotation.z = Math.PI / 2;
+      }
+      heart.scale.setScalar(1 + telegraph * 0.42);
+    });
+  }
+
+  // CHAPTER II GUARDIAN: THE OBSERVER'S LENS — Monumental Chrysanthemum Iris Cathedral Boss
+  if (bossVariant === 'ch2_boss') {
+    const obsGroup = new THREE.Group();
+    obsGroup.position.y = 44;
+    root.add(obsGroup);
+
+    const amethystMat = createHadesMaterial({
+      baseColor: 0x3b185e,
+      shadowColor: 0x0d0418,
+      rimColor: 0xffb894,
+      rimStrength: 1.15,
+    });
+    const jadeGlassMat = createHadesMaterial({
+      baseColor: 0x16a085,
+      shadowColor: 0x063028,
+      rimColor: 0xa6ffde,
+      emissiveColor: 0x22d6ae,
+      emissiveStrength: 0.35,
+    });
+    const roseGoldMat = createHadesMaterial({
+      baseColor: 0xf0aa80,
+      shadowColor: 0x5c261c,
+      rimColor: 0xfff4d8,
+      emissiveColor: 0xff9e78,
+      emissiveStrength: 0.42,
+    });
+
+    // Outer stained cathedral ring frame
+    const outerFrame = new THREE.Mesh(new THREE.TorusGeometry(58, 7.5, 8, 12), amethystMat);
+    outerFrame.castShadow = true;
+    addInkOutline(outerFrame, 1.3, 0xffd2a0);
+    obsGroup.add(outerFrame);
+
+    // Central luminous eye sphere & slit pupil
+    const sclera = new THREE.Mesh(
+      new THREE.SphereGeometry(30, 18, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfff3de })
+    );
+    sclera.scale.set(1.0, 1.0, 0.72);
+    obsGroup.add(sclera);
+
+    const irisGlow = new THREE.Mesh(
+      new THREE.TorusGeometry(18, 5, 8, 16),
+      new THREE.MeshBasicMaterial({ color: 0x28f0b8 })
+    );
+    irisGlow.position.z = 17;
+    obsGroup.add(irisGlow);
+
+    const pupil = new THREE.Mesh(
+      new THREE.OctahedronGeometry(10, 0),
+      new THREE.MeshBasicMaterial({ color: 0xff2a88 })
+    );
+    pupil.scale.set(0.55, 1.25, 0.5);
+    pupil.position.z = 21;
+    obsGroup.add(pupil);
+
+    // 8 articulated shutter iris blades framing the eye
+    const blades: THREE.Group[] = [];
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8;
+      const pivot = new THREE.Group();
+      pivot.rotation.z = a;
+      const blade = new THREE.Mesh(
+        new THREE.ConeGeometry(13, 36, 4),
+        i % 2 === 0 ? roseGoldMat : jadeGlassMat
+      );
+      blade.scale.set(1.0, 1.0, 0.34);
+      blade.position.set(0, 48, 8);
+      blade.rotation.z = Math.PI;
+      addInkOutline(blade, 0.75);
+      pivot.add(blade);
+      obsGroup.add(pivot);
+      blades.push(pivot);
+    }
+
+    const haloOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(76, 2.0, 6, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffc694 })
+    );
+    haloOuter.position.z = -12;
+    obsGroup.add(haloOuter);
+
+    const haloInner = new THREE.Mesh(
+      new THREE.TorusGeometry(86, 1.4, 6, 8),
+      new THREE.MeshBasicMaterial({ color: 0x56ffd2 })
+    );
+    haloInner.position.z = -18;
+    obsGroup.add(haloInner);
+
+    return wrapRig((time, _dt, _spd, telegraph) => {
+      obsGroup.position.y = 44 + Math.sin(time * 2.0) * 6.5;
+      haloOuter.rotation.z = time * 0.55;
+      haloInner.rotation.z = -time * 0.42;
+      outerFrame.rotation.z = Math.sin(time * 0.6) * 0.08;
+      const flare = telegraph * 0.42;
+      for (let i = 0; i < blades.length; i++) {
+        const baseA = (i * Math.PI * 2) / 8 + time * (0.28 + telegraph * 0.65);
+        blades[i].rotation.z = baseA;
+        const bChild = blades[i].children[0];
+        if (bChild) bChild.position.y = 48 + flare * 30;
+      }
+      pupil.rotation.z = Math.sin(time * 3.5) * 0.16;
+      pupil.scale.set(0.55 + telegraph * 0.38, 1.25 - telegraph * 0.2, 0.5);
+    });
+  }
+
   // MID-BOSS: THE CALIBRATOR — Floating Surgical Ocular Gyroscope!
   if (isMiniboss) {
     const calGroup = new THREE.Group();
@@ -2446,70 +2592,89 @@ export function createFloorCircuitRune3D(freq: Frequency): THREE.Group {
 }
 
 /**
- * Procedural 512x512 Grayscale Bump Texture matching the 4x4 flagstone floor layout
- * (dark recessed mortar channels, raised chamfered slabs, corner rivet dimples, subtle grain).
+ * Procedural 512x512 Grayscale Voronoi Bump Texture matching createPaintedFloorTexture(freq, chapter).
+ * Uses identical toroidal seed grids so specular light catches every organic stone bevel.
  */
-export function createFloorBumpTexture(): THREE.CanvasTexture {
+export function createFloorBumpTexture(chapter: 1 | 2 = 1): THREE.CanvasTexture {
   const size = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
+  const isCh2 = chapter === 2;
 
-  // Recessed mortar channels
-  ctx.fillStyle = '#202020';
-  ctx.fillRect(0, 0, size, size);
+  const hash = (n: number): number => {
+    const v = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return v - Math.floor(v);
+  };
 
-  const cols = 4;
-  const step = size / cols;
-  for (let gx = 0; gx < cols; gx++) {
-    for (let gy = 0; gy < cols; gy++) {
-      const tx = gx * step + 3;
-      const ty = gy * step + 3;
-      const tw = step - 6;
-      const th = step - 6;
+  const gridN = isCh2 ? 6 : 5;
+  const cellSize = size / gridN;
+  const seedsX = new Float32Array(gridN * gridN);
+  const seedsY = new Float32Array(gridN * gridN);
+  const cellHeight = new Float32Array(gridN * gridN);
+  const seedSalt = isCh2 ? 71.3 : 19.7;
 
-      // Outer bevel ramp
-      ctx.fillStyle = '#909090';
-      ctx.fillRect(tx, ty, tw, th);
-
-      // Raised slab face
-      ctx.fillStyle = '#e0e0e0';
-      ctx.fillRect(tx + 4, ty + 4, tw - 8, th - 8);
-
-      // Subtle inner chamfer groove
-      ctx.strokeStyle = '#b4b4b4';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(tx + 8, ty + 8, tw - 16, th - 16);
-
-      // Corner rivet depressions
-      const rOff = 10;
-      const rivets: Array<[number, number]> = [
-        [tx + rOff, ty + rOff],
-        [tx + tw - rOff, ty + rOff],
-        [tx + rOff, ty + th - rOff],
-        [tx + tw - rOff, ty + th - rOff],
-      ];
-      for (const [rx, ry] of rivets) {
-        ctx.fillStyle = '#383838';
-        ctx.beginPath();
-        ctx.arc(rx, ry, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#d4d4d4';
-        ctx.beginPath();
-        ctx.arc(rx, ry, 1.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
+  for (let gy = 0; gy < gridN; gy++) {
+    for (let gx = 0; gx < gridN; gx++) {
+      const idx = gy * gridN + gx;
+      seedsX[idx] = (gx + 0.16 + hash(idx * 17.3 + seedSalt) * 0.68) * cellSize;
+      seedsY[idx] = (gy + 0.16 + hash(idx * 31.1 + seedSalt + 4.9) * 0.68) * cellSize;
+      cellHeight[idx] = 175 + hash(idx * 43.7 + seedSalt + 11.2) * 58;
     }
   }
 
-  // Fine mineral grain speckle
-  ctx.fillStyle = 'rgba(255,255,255,0.06)';
-  for (let i = 0; i < 420; i++) {
-    const px = ((i * 73.1) % 1) * size;
-    const py = ((i * 197.7) % 1) * size;
-    ctx.fillRect(px, py, 2, 2);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const mortarWidth = isCh2 ? 3.2 : 3.8;
+  const bevelWidth = isCh2 ? 10.5 : 13.0;
+
+  for (let y = 0; y < size; y++) {
+    const gy = Math.floor(y / cellSize);
+    for (let x = 0; x < size; x++) {
+      const gx = Math.floor(x / cellSize);
+      let d1 = 1e9;
+      let d2 = 1e9;
+      let bestIdx = 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = (gy + oy + gridN) % gridN;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = (gx + ox + gridN) % gridN;
+          const idx = ny * gridN + nx;
+          let dx = seedsX[idx] - x;
+          let dy = seedsY[idx] - y;
+          if (dx > size * 0.5) dx -= size;
+          else if (dx < -size * 0.5) dx += size;
+          if (dy > size * 0.5) dy -= size;
+          else if (dy < -size * 0.5) dy += size;
+          const d = Math.sqrt(dx * dx + dy * dy);
+          if (d < d1) {
+            d2 = d1;
+            d1 = d;
+            bestIdx = idx;
+          } else if (d < d2) {
+            d2 = d;
+          }
+        }
+      }
+
+      const edgeDist = d2 - d1;
+      let val = cellHeight[bestIdx] + (hash(x * 0.91 + y * 1.63) - 0.5) * 18;
+      if (edgeDist < mortarWidth) {
+        val = 28;
+      } else if (edgeDist < bevelWidth) {
+        const t = (edgeDist - mortarWidth) / (bevelWidth - mortarWidth);
+        val = 42 + t * (val - 42);
+      }
+      const v = Math.max(0, Math.min(255, Math.round(val)));
+      const off = (y * size + x) * 4;
+      data[off] = v;
+      data[off + 1] = v;
+      data[off + 2] = v;
+      data[off + 3] = 255;
+    }
   }
+  ctx.putImageData(img, 0, 0);
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
@@ -2574,6 +2739,65 @@ export function createResonantArchway3D(freq: Frequency): THREE.Group {
   addInkOutline(crest, 0.8);
 
   g.add(leftCol, rightCol, lintelLow, lintelCap, stripTop, stripL, stripR, crest);
+  return g;
+}
+
+/**
+ * Chapter II gothic stained-glass cathedral archway (emerald-jade / rose-gold / amethyst rose window).
+ */
+export function createStainedArchway3D(freq: Frequency): THREE.Group {
+  const g = new THREE.Group();
+  const isH = freq === 'hyperspace';
+  const stoneMat = createHadesMaterial({
+    baseColor: isH ? 0x3b1854 : 0x164a42,
+    shadowColor: isH ? 0x12051c : 0x051816,
+    rimColor: isH ? 0xffb894 : 0x7effcf,
+    rimStrength: 0.82,
+  });
+  const goldMat = new THREE.MeshBasicMaterial({
+    color: isH ? 0xffc694 : 0xe8ce88,
+  });
+  const glassMat = new THREE.MeshBasicMaterial({
+    color: isH ? 0xff5ca0 : 0x26e6b0,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+  });
+
+  const colL = new THREE.Mesh(new THREE.CylinderGeometry(8, 10, 118, 6), stoneMat);
+  colL.position.set(-48, 59, 0);
+  colL.castShadow = true;
+  addInkOutline(colL, 1.0);
+
+  const colR = new THREE.Mesh(new THREE.CylinderGeometry(8, 10, 118, 6), stoneMat);
+  colR.position.set(48, 59, 0);
+  colR.castShadow = true;
+  addInkOutline(colR, 1.0);
+
+  // Pointed gothic arch ring & glowing stained-glass rose crest
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(48, 6.5, 6, 16, Math.PI), stoneMat);
+  arch.position.set(0, 108, 0);
+  addInkOutline(arch, 0.95);
+
+  const roseRim = new THREE.Mesh(new THREE.TorusGeometry(22, 2.2, 6, 12), goldMat);
+  roseRim.position.set(0, 134, 0);
+
+  const rosePane = new THREE.Mesh(new THREE.CircleGeometry(21, 12), glassMat);
+  rosePane.position.set(0, 134, 0);
+
+  const finial = new THREE.Mesh(
+    new THREE.OctahedronGeometry(8, 0),
+    new THREE.MeshBasicMaterial({ color: isH ? 0xffd296 : 0x7effdc })
+  );
+  finial.position.set(0, 166, 0);
+  finial.userData.isArchCrest = true;
+
+  const stripL = new THREE.Mesh(new THREE.BoxGeometry(2.5, 92, 14), goldMat);
+  stripL.position.set(-40, 56, 0);
+  const stripR = new THREE.Mesh(new THREE.BoxGeometry(2.5, 92, 14), goldMat);
+  stripR.position.set(40, 56, 0);
+
+  g.add(colL, colR, arch, roseRim, rosePane, finial, stripL, stripR);
   return g;
 }
 

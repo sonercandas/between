@@ -2,11 +2,14 @@ import './styles.css';
 import { audio } from './audio/synth';
 import {
   CHAPTERS,
-  CHAPTER_1_PATH,
   DialogueChoice,
+  buildCh2ArrivalLog,
+  buildCh2ElfEncounter,
+  buildCh2MantisEncounter,
   buildIntroLog,
   buildMachineElfEncounter,
   buildMantisEncounter,
+  getChapterPath,
 } from './data/entities';
 import {
   ACTION_ORGANS,
@@ -68,7 +71,9 @@ const hudTop = document.getElementById('hud-top')!;
 const hudBottom = document.getElementById('hud-bottom')!;
 const bossBar = document.getElementById('boss-bar')!;
 const bossNameEl = document.getElementById('boss-name')!;
+const bossFillTrailEl = document.getElementById('boss-fill-trail')!;
 const bossFillEl = document.getElementById('boss-fill')!;
+const hudPathRail = document.getElementById('hud-path-rail')!;
 
 const barHp = document.getElementById('bar-hp')!;
 const valHp = document.getElementById('val-hp')!;
@@ -126,6 +131,7 @@ setHapticsEnabled(gameSettings.hapticsEnabled);
 let runBuild: RunBuild = createInitialRunBuild(meta);
 let runSeed = Date.now() & 0xffffff;
 let loopIndex = 1;
+let chapterIndex: 1 | 2 = 1;
 let pathIndex = 0;
 let runTraces = 0;
 let runEgoDeaths = 0;
@@ -197,7 +203,8 @@ function renderTitleWeaponStrip(): void {
 function refreshContinueButton(): void {
   const saved = loadActiveRun();
   if (saved) {
-    btnContinue.textContent = `▶ CONTINUE RUN (L${toRoman(saved.loopIndex)} · R${saved.pathIndex + 1})`;
+    const ch = saved.chapterIndex ?? 1;
+    btnContinue.textContent = `▶ CONTINUE RUN (L${saved.loopIndex} · C${ch} · R${saved.pathIndex + 1})`;
     btnContinue.classList.remove('hidden');
   } else {
     btnContinue.classList.add('hidden');
@@ -209,6 +216,7 @@ function persistActiveRun(): void {
   saveActiveRun({
     version: 1,
     loopIndex,
+    chapterIndex,
     pathIndex,
     runSeed,
     runTraces,
@@ -260,6 +268,38 @@ function renderLoadoutPips(): void {
       egoEl.appendChild(pip);
     }
   }
+}
+
+let runStartMs = Date.now();
+let lastPathRailKey = '';
+
+function renderPathRail(isSandbox: boolean): void {
+  const key = `${isSandbox}:${chapterIndex}:${loopIndex}:${pathIndex}`;
+  if (key === lastPathRailKey) return;
+  lastPathRailKey = key;
+  if (isSandbox) {
+    hudPathRail.classList.add('hidden');
+    hudPathRail.innerHTML = '';
+    return;
+  }
+  const path = getChapterPath(chapterIndex);
+  hudPathRail.classList.remove('hidden');
+  hudPathRail.innerHTML = path.map((node, i) => {
+    const stateCls = i < pathIndex ? ' done' : i === pathIndex ? ' current' : '';
+    const sym =
+      node.type === 'mantis'
+        ? '☤'
+        : node.type === 'elf'
+          ? '✦'
+          : node.type === 'miniboss'
+            ? '◈'
+            : node.type === 'sanctum'
+              ? '♥'
+              : node.type === 'boss'
+                ? '♛'
+                : String(i + 1);
+    return `<span class="path-pip kind-${node.type}${stateCls}" title="${i + 1}. ${node.title}">${sym}</span>`;
+  }).join('');
 }
 
 function updateHud(hud: HudState): void {
@@ -319,8 +359,9 @@ function updateHud(hud: HudState): void {
     hudWave.textContent = `DPS ${hud.sandboxDps}`;
     neuroLab.updateHudMetrics(hud);
   } else {
-    const curNode = CHAPTER_1_PATH[pathIndex];
-    hudChap.textContent = `LOOP ${toRoman(loopIndex)} · ${pathIndex + 1}/${CHAPTER_1_PATH.length}`;
+    const path = getChapterPath(chapterIndex);
+    const curNode = path[pathIndex];
+    hudChap.textContent = `CH ${toRoman(chapterIndex)} · LOOP ${loopIndex} · ${pathIndex + 1}/${path.length}`;
     hudRoom.textContent = curNode ? curNode.title : hud.stageName;
     hudWave.textContent = hud.bossName
       ? curNode?.type === 'miniboss'
@@ -342,12 +383,17 @@ function updateHud(hud: HudState): void {
   document.body.classList.toggle('phase-breakthrough', hud.phase === 'breakthrough');
   document.body.classList.toggle('ego-ready', hud.egoReady);
 
+  renderPathRail(hud.isSandbox);
   if (hud.bossName) {
     bossBar.classList.remove('hidden');
     bossNameEl.textContent = hud.bossName;
-    bossFillEl.style.width = `${Math.round(hud.bossHpRatio * 100)}%`;
+    const wPct = `${Math.round(hud.bossHpRatio * 100)}%`;
+    bossFillEl.style.width = wPct;
+    bossFillTrailEl.style.width = wPct;
   } else {
     bossBar.classList.add('hidden');
+    bossFillEl.style.width = '100%';
+    bossFillTrailEl.style.width = '100%';
   }
 }
 
@@ -390,20 +436,36 @@ function openPostBossPortals(): void {
   const bonusPct = Math.round(bonusRate * 100);
   const bonusTraces = Math.max(30, Math.round(runTraces * bonusRate));
 
-  const specs: ExitPortalSpec[] = [
-    {
-      id: 'portal_next_loop',
-      label: `→ ENTER LOOP ${nextRoman}`,
-      sublabel: `STRONGER FOES · +35% TRACES · +35% HP BREATHER`,
-      accent: '#ff168a',
-    },
-    {
-      id: 'portal_extract',
-      label: `✦ EXTRACT & BANK (+${bonusPct}%)`,
-      sublabel: `SAFE EXTRACTION · +${bonusTraces} BONUS TRACES`,
-      accent: '#34f5a8',
-    },
-  ];
+  const specs: ExitPortalSpec[] =
+    chapterIndex === 1
+      ? [
+          {
+            id: 'portal_next_chapter',
+            label: '→ ENTER CHAPTER II: THE CHRYSANTHEMUM',
+            sublabel: 'EMERALD CATHEDRAL · +45% HP BREATHER · STRONGER FOES',
+            accent: '#52ffca',
+          },
+          {
+            id: 'portal_extract',
+            label: `✦ EXTRACT & BANK (+${bonusPct}%)`,
+            sublabel: `SAFE EXTRACTION · +${bonusTraces} BONUS TRACES`,
+            accent: '#34f5a8',
+          },
+        ]
+      : [
+          {
+            id: 'portal_next_loop',
+            label: `→ ENTER LOOP ${nextRoman}`,
+            sublabel: 'STRONGER FOES · +35% TRACES · +45% HP BREATHER',
+            accent: '#ff168a',
+          },
+          {
+            id: 'portal_extract',
+            label: `✦ EXTRACT & BANK (+${bonusPct}%)`,
+            sublabel: `SAFE EXTRACTION · +${bonusTraces} BONUS TRACES`,
+            accent: '#34f5a8',
+          },
+        ];
 
   engine.setPaused(false);
   audio.setMusicMode('explore');
@@ -411,7 +473,7 @@ function openPostBossPortals(): void {
 }
 
 function openNextPortals(): void {
-  const next = CHAPTER_1_PATH[pathIndex + 1];
+  const next = getChapterPath(chapterIndex)[pathIndex + 1];
   if (!next) {
     openPostBossPortals();
     return;
@@ -503,7 +565,7 @@ function openNextPortals(): void {
 }
 
 function openCompoundDraftFlow(tracesEarned: number, titleOverride?: string): void {
-  const families: CompoundFamily[] = ['psychedelic', 'dissociative', 'stimulant'];
+  const families: CompoundFamily[] = ['psychedelic', 'dissociative', 'stimulant', 'empathogen'];
   const familyBias: CompoundFamily = families[(pathIndex + loopIndex) % families.length];
   const allSealed = getUnsealedOrgans(runBuild).length === 0;
 
@@ -567,7 +629,11 @@ const engine = new CombatEngine(canvas, {
     runEgoDeaths += egoDeaths;
     meta.traces += tracesEarned;
     meta.totalEgoDeaths += egoDeaths;
-    meta.bestChamber = Math.max(meta.bestChamber, (loopIndex - 1) * CHAPTER_1_PATH.length + pathIndex + 1);
+    const pathLen = getChapterPath(chapterIndex).length;
+    meta.bestChamber = Math.max(
+      meta.bestChamber,
+      (loopIndex - 1) * 20 + (chapterIndex - 1) * 10 + pathIndex + 1
+    );
     saveMetaSave(meta);
     refreshTitleTraces();
 
@@ -605,7 +671,7 @@ const engine = new CombatEngine(canvas, {
     }
 
     audio.setMusicMode('explore');
-    const node = CHAPTER_1_PATH[pathIndex];
+    const node = getChapterPath(chapterIndex)[pathIndex];
     if (node?.type === 'miniboss' || activeChamberRewardRelic) {
       activeChamberRewardRelic = false;
       openRelicDraftFlow(
@@ -616,7 +682,7 @@ const engine = new CombatEngine(canvas, {
       );
       return;
     }
-
+    void pathLen;
     openCompoundDraftFlow(tracesEarned);
   },
   onPortalEntered: (portalId: string) => {
@@ -635,15 +701,33 @@ const engine = new CombatEngine(canvas, {
       return;
     }
 
+    if (portalId === 'portal_next_chapter') {
+      // Advance from Chapter I into Chapter II: THE CHRYSANTHEMUM with +45% HP breather!
+      chapterIndex = 2;
+      pathIndex = 0;
+      pendingRouteBonus = 'none';
+      activeChamberRewardRelic = false;
+      const mods = computeCombatModifiers(runBuild, meta);
+      engine.healPlayer(Math.round(mods.maxHp * 0.45));
+      engine.setPaused(true);
+      audio.setMusicMode('entity');
+      openDialogueModal(buildCh2ArrivalLog(), (choice) => {
+        applyDialogueChoice(choice);
+        enterCurrentChamber(true);
+      });
+      return;
+    }
+
     if (portalId === 'portal_next_loop') {
-      // Advance into the next Endless Loop with scaled enemies & a 35% HP breather!
+      // Advance into the next Endless Loop (back to Chapter I) with scaled enemies & a 45% HP breather!
       loopIndex += 1;
+      chapterIndex = 1;
       pathIndex = 0;
       runSeed = (Date.now() ^ Math.floor(Math.random() * 1e6) ^ (loopIndex * 7919)) >>> 0;
       pendingRouteBonus = 'none';
       activeChamberRewardRelic = false;
       const mods = computeCombatModifiers(runBuild, meta);
-      engine.healPlayer(Math.round(mods.maxHp * 0.35));
+      engine.healPlayer(Math.round(mods.maxHp * 0.45));
       enterCurrentChamber(true);
       return;
     }
@@ -666,19 +750,25 @@ const engine = new CombatEngine(canvas, {
     meta.traces += tracesEarned;
     meta.totalEgoDeaths += egoDeaths;
     meta.bestLoop = Math.max(meta.bestLoop, loopIndex);
-    meta.bestChamber = Math.max(meta.bestChamber, loopIndex * CHAPTER_1_PATH.length);
+    meta.bestChamber = Math.max(
+      meta.bestChamber,
+      (loopIndex - 1) * 20 + chapterIndex * getChapterPath(chapterIndex).length
+    );
     saveMetaSave(meta);
     refreshTitleTraces();
     audio.setMusicMode('explore');
     engine.setPaused(true);
 
     const unsealed = getUnsealedOrgans(runBuild);
+    const nextHint =
+      chapterIndex === 1
+        ? 'THEN CHOOSE: ENTER CHAPTER II OR EXTRACT WITH BONUS TRACES'
+        : 'THEN CHOOSE: ENTER NEXT LOOP OR EXTRACT WITH BONUS TRACES';
     if (unsealed.length > 0) {
       openDmtSealModal({
         build: runBuild,
-        title: `✦ LOOP ${toRoman(loopIndex)} GUARDIAN SHATTERED · DMT SEAL`,
-        subtitle:
-          'SEAL AN ACTION ORGAN WITH DMT · THEN CHOOSE: ENTER NEXT LOOP OR EXTRACT WITH BONUS TRACES',
+        title: `✦ CH ${toRoman(chapterIndex)} · LOOP ${toRoman(loopIndex)} GUARDIAN SHATTERED · DMT SEAL`,
+        subtitle: `SEAL AN ACTION ORGAN WITH DMT · ${nextHint}`,
         onSeal: (organId: OrganId) => {
           attachDmtSeal(runBuild, organId);
           renderLoadoutPips();
@@ -688,11 +778,10 @@ const engine = new CombatEngine(canvas, {
         },
       });
     } else {
-      // Loop 4+: all 3 organs are sealed — grant a high-tier DMT Resonance Surge before portals!
       openBoonModal({
         build: runBuild,
-        title: `✦ LOOP ${toRoman(loopIndex)} GUARDIAN SHATTERED · DMT RESONANCE`,
-        subtitle: 'ALL 3 ORGANS SEALED · AMPLIFY A SEALED ORGAN (+20%), THEN CHOOSE LOOP OR EXTRACT',
+        title: `✦ CH ${toRoman(chapterIndex)} · LOOP ${toRoman(loopIndex)} GUARDIAN SHATTERED · DMT RESONANCE`,
+        subtitle: `ALL 3 ORGANS SEALED · AMPLIFY A SEALED ORGAN (+20%) · ${nextHint}`,
         onPick: (offer: CompoundOffer) => {
           audio.sfxParry();
           attachCompound(runBuild, offer.organ, offer.family);
@@ -817,9 +906,11 @@ function continueSavedRun(): void {
   inRun = true;
   runSeed = snap.runSeed;
   loopIndex = snap.loopIndex;
-  pathIndex = Math.max(0, Math.min(CHAPTER_1_PATH.length - 1, snap.pathIndex));
+  chapterIndex = snap.chapterIndex === 2 ? 2 : 1;
+  pathIndex = Math.max(0, Math.min(getChapterPath(chapterIndex).length - 1, snap.pathIndex));
   runTraces = snap.runTraces;
   runEgoDeaths = snap.runEgoDeaths;
+  runStartMs = Date.now();
   lastExtractionBonus = 0;
   pendingRouteBonus = snap.pendingRouteBonus;
   activeChamberRewardRelic = snap.activeChamberRewardRelic;
@@ -846,9 +937,11 @@ function startNewRun(): void {
   inRun = true;
   runSeed = (Date.now() ^ Math.floor(Math.random() * 1e6)) >>> 0;
   loopIndex = 1;
+  chapterIndex = 1;
   pathIndex = 0;
   runTraces = 0;
   runEgoDeaths = 0;
+  runStartMs = Date.now();
   lastExtractionBonus = 0;
   pendingRouteBonus = 'none';
   activeChamberRewardRelic = false;
@@ -867,9 +960,9 @@ function startNewRun(): void {
   engine.initRun(mods);
   renderLoadoutPips();
 
-  const first = CHAPTER_1_PATH[0];
+  const first = getChapterPath(chapterIndex)[0];
   if (meta.runsPlayed === 1) {
-    engine.loadChamber(0, runSeed, 'combat', first.waves ?? 2, mods, 1, 0, false);
+    engine.loadChamber(0, runSeed, 'combat', first.waves ?? 2, mods, 1, 0, false, chapterIndex);
     persistActiveRun();
     engine.setPaused(true);
     audio.setMusicMode('entity');
@@ -885,7 +978,7 @@ function startNewRun(): void {
 
 function advancePath(): void {
   pathIndex++;
-  if (pathIndex >= CHAPTER_1_PATH.length) {
+  if (pathIndex >= getChapterPath(chapterIndex).length) {
     openPostBossPortals();
     return;
   }
@@ -896,12 +989,13 @@ function enterCurrentChamber(
   withCurtain = true,
   restoreVitals?: { hp: number; dd: number }
 ): void {
-  const node = CHAPTER_1_PATH[pathIndex];
+  const path = getChapterPath(chapterIndex);
+  const node = path[pathIndex];
   if (!restoreVitals) {
     runBuild.chamberCounter += 1; // Alternates Dimmer Switch DIM/BRIGHT every room!
   }
   const mods = computeCombatModifiers(runBuild, meta);
-  const kicker = `LOOP ${toRoman(loopIndex)} · CHAMBER ${pathIndex + 1} OF ${CHAPTER_1_PATH.length}`;
+  const kicker = `CH ${toRoman(chapterIndex)} · LOOP ${toRoman(loopIndex)} · CHAMBER ${pathIndex + 1} OF ${path.length}`;
   const subText =
     loopIndex > 1 && node.type === 'boss'
       ? `Loop ${toRoman(loopIndex)} Guardian · Escalating Resonance`
@@ -913,8 +1007,7 @@ function enterCurrentChamber(
     const bonusElites = pendingRouteBonus === 'traces' ? 1 : 0;
 
     if (node.type === 'mantis' || node.type === 'elf') {
-      // Load calm quiet arena backdrop underneath the entity encounter!
-      engine.loadChamber(pathIndex, runSeed, 'calm', 0, mods, loopIndex, 0, false);
+      engine.loadChamber(pathIndex, runSeed, 'calm', 0, mods, loopIndex, 0, false, chapterIndex);
       if (restoreVitals) {
         engine.restorePlayerVitals(restoreVitals.hp, restoreVitals.dd);
       }
@@ -935,13 +1028,22 @@ function enterCurrentChamber(
         : 'combat';
 
     audio.setMusicMode(mode === 'boss' || mode === 'miniboss' ? 'boss' : mode === 'sanctum' ? 'explore' : 'combat');
-    engine.loadChamber(pathIndex, runSeed, mode, node.waves ?? 3, mods, loopIndex, bonusElites, isVault);
+    engine.loadChamber(
+      pathIndex,
+      runSeed,
+      mode,
+      node.waves ?? 3,
+      mods,
+      loopIndex,
+      bonusElites,
+      isVault,
+      chapterIndex
+    );
     if (restoreVitals) {
       engine.restorePlayerVitals(restoreVitals.hp, restoreVitals.dd);
     }
     engine.setPaused(true);
 
-    // Apply chosen portal route entry reward cleanly!
     if (!restoreVitals) {
       if (pendingRouteBonus === 'heal') {
         engine.healPlayer(35);
@@ -961,9 +1063,13 @@ function enterCurrentChamber(
     if (node.type === 'mantis' || node.type === 'elf') {
       const patron = node.type;
       const enc =
-        patron === 'mantis'
-          ? buildMantisEncounter(loopIndex)
-          : buildMachineElfEncounter(Math.random() < 0.45, loopIndex);
+        chapterIndex === 2
+          ? patron === 'mantis'
+            ? buildCh2MantisEncounter(loopIndex)
+            : buildCh2ElfEncounter(Math.random() < 0.45, loopIndex)
+          : patron === 'mantis'
+            ? buildMantisEncounter(loopIndex)
+            : buildMachineElfEncounter(Math.random() < 0.45, loopIndex);
       openDialogueModal(enc, (choice) => {
         applyDialogueChoice(choice);
         openEntityBoonModal({
@@ -1033,13 +1139,14 @@ function showPauseModal(): void {
   if (!inRun) return;
   engine.setPaused(true);
   activeModalKind = 'pause';
-  const curNode = CHAPTER_1_PATH[pathIndex];
+  const path = getChapterPath(chapterIndex);
+  const curNode = path[pathIndex];
   const compCount = ORGAN_IDS.reduce((acc, id) => acc + runBuild.organs[id].slots.length, 0);
   const dmtCount = getDmtSealedCount(runBuild);
   const chamberTel = engine.getChamberTelemetry();
   const roomLabel = inSandbox
     ? 'NEURO-LAB SANDBOX'
-    : `LOOP ${toRoman(loopIndex)} · ${pathIndex + 1}/${CHAPTER_1_PATH.length} (${curNode?.title ?? 'CHAMBER'})`;
+    : `CH ${toRoman(chapterIndex)} · LOOP ${toRoman(loopIndex)} · ${pathIndex + 1}/${path.length} (${curNode?.title ?? 'CHAMBER'})`;
 
   modalOverlay.innerHTML = `
     <div class="zine-modal" style="max-width:440px;">
@@ -1232,7 +1339,23 @@ function showRunSummary(extracted: boolean): void {
   const compCount = ORGAN_IDS.reduce((acc, id) => acc + runBuild.organs[id].slots.length, 0);
   const dmtCount = getDmtSealedCount(runBuild);
   const blessingCount = Object.values(runBuild.entityBoons ?? {}).reduce((a, b) => a + (b ?? 0), 0);
-  const loopLabel = `LOOP ${toRoman(loopIndex)} · ROOM ${pathIndex + 1}/${CHAPTER_1_PATH.length}`;
+  const loopLabel = `CH ${toRoman(chapterIndex)} · LOOP ${toRoman(loopIndex)} · ROOM ${pathIndex + 1}/${getChapterPath(chapterIndex).length}`;
+  const tel = engine.getRunTelemetry();
+  const elapsedSec = Math.max(0, Math.floor((Date.now() - runStartMs) / 1000));
+  const mm = Math.floor(elapsedSec / 60);
+  const ss = String(elapsedSec % 60).padStart(2, '0');
+  const activeWeapon = WEAPONS.find((w) => w.id === meta.selectedWeapon)?.name ?? 'VOID SCYTHE';
+  const activeRxs = getAllActiveReactions(runBuild);
+  const organChips = ORGAN_IDS.map((id) => {
+    const def = ACTION_ORGANS[id];
+    const org = runBuild.organs[id];
+    const chain = org.slots.length > 0 ? org.slots.map((f) => PATRON_META[f].shortLabel).join('+') : 'EMPTY';
+    const sealTag = org.dmtSeal ? ` · ✦T${org.dmtSeal.tier}` : '';
+    return `<span class="sum-chip"><b>${def.shortName}</b>${chain}${sealTag}</span>`;
+  }).join('');
+  const rxChips = activeRxs
+    .map((r) => `<span class="sum-chip is-rx">⚡ ${r.name}</span>`)
+    .join('');
 
   modalOverlay.innerHTML = `
     <div class="zine-modal">
@@ -1243,18 +1366,26 @@ function showRunSummary(extracted: boolean): void {
             : `SIGNAL LOST · ${loopLabel}`
         }</div>
       </div>
-      <p style="font-size:13px;line-height:1.5;font-weight:700;margin-bottom:8px;">
+      <p style="font-size:12.5px;line-height:1.45;font-weight:700;margin-bottom:8px;">
         ${
           extracted
-            ? `You pulled cleanly out of the Waiting Room after shattering The Default Mode (Loop ${toRoman(loopIndex)}), banking +${lastExtractionBonus} Bonus Extraction Traces into the Sanctuary.`
+            ? `You pulled cleanly out of ${chapterIndex === 2 ? 'The Chrysanthemum' : 'the Waiting Room'} after shattering ${chapterIndex === 2 ? "The Observer's Lens" : 'The Default Mode'} (Loop ${toRoman(loopIndex)}), banking +${lastExtractionBonus} Bonus Extraction Traces into the Sanctuary.`
             : 'Your consciousness snaps back to baseline—every Resonance Trace you harvested stays permanently etched into the Threshold Sanctuary.'
         }
       </p>
-      <div class="zm-stats">
+      <div class="zm-stats" style="display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:10px;">
         <div class="zm-stat"><small>TRACES BANKED</small><b>+${runTraces} (◈ ${meta.traces})</b></div>
         <div class="zm-stat"><small>LOOP REACHED</small><b>LOOP ${toRoman(loopIndex)} (BEST ${toRoman(Math.max(1, meta.bestLoop || loopIndex))})</b></div>
+        <div class="zm-stat"><small>KILLS / PEAK HIT</small><b>${tel.kills} / ${tel.peakHit}</b></div>
+        <div class="zm-stat"><small>TIME / DODGES</small><b>${mm}:${ss} / ${tel.perfectDodges}</b></div>
         <div class="zm-stat"><small>COMPOUNDS / DMT</small><b>${compCount} / ${dmtCount}✦</b></div>
         <div class="zm-stat"><small>RELICS / BLESSINGS</small><b>${runBuild.items.length}/5 · ${blessingCount}★</b></div>
+      </div>
+      <div class="sum-build-strip">
+        <span class="sum-chip"><b>WEAPON</b>${activeWeapon}</span>
+        ${organChips}
+        <span class="sum-chip"><b>CANISTERS</b>${tel.canisters}</span>
+        ${rxChips}
       </div>
       <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
         <button class="zine-btn accent big" id="sum-sanctuary">SPEND TRACES (SANCTUARY)</button>
@@ -1801,9 +1932,76 @@ syncTouchUI();
       },
       onClose: () => {},
     }),
-  loadArchetype: (idx: number, mode: ChamberMode = 'combat') => {
-    engine.loadChamber(idx, 4242, mode, 3, computeCombatModifiers(runBuild, meta), loopIndex, 0);
+  loadArchetype: (idx: number, mode: ChamberMode = 'combat', ch: 1 | 2 = 1) => {
+    chapterIndex = ch;
+    engine.loadChamber(idx, 4242, mode, 3, computeCombatModifiers(runBuild, meta), loopIndex, 0, false, ch);
   },
+  openSummaryDemo: (extracted = true) => showRunSummary(extracted),
+  loadChapter2Demo: (idx = 0) => {
+    inRun = true;
+    inSandbox = false;
+    chapterIndex = 2;
+    pathIndex = idx;
+    titleOverlay.classList.add('hidden');
+    modalOverlay.classList.add('hidden');
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    syncTouchUI();
+    engine.loadChamber(idx, 4242, 'combat', 2, computeCombatModifiers(runBuild, meta), loopIndex, 0, false, 2);
+    engine.setPaused(false);
+    engine.debugSpawnImmediateWave();
+  },
+  loadCh2MinibossDemo: () => {
+    inRun = true;
+    inSandbox = false;
+    chapterIndex = 2;
+    pathIndex = 4;
+    titleOverlay.classList.add('hidden');
+    modalOverlay.classList.add('hidden');
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    syncTouchUI();
+    engine.loadChamber(4, 4242, 'miniboss', 1, computeCombatModifiers(runBuild, meta), loopIndex, 0, false, 2);
+    engine.setPaused(false);
+    engine.debugSpawnImmediateWave();
+  },
+  loadCh2BossDemo: () => {
+    inRun = true;
+    inSandbox = false;
+    chapterIndex = 2;
+    pathIndex = 9;
+    titleOverlay.classList.add('hidden');
+    modalOverlay.classList.add('hidden');
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    syncTouchUI();
+    engine.loadChamber(9, 4242, 'boss', 1, computeCombatModifiers(runBuild, meta), loopIndex, 0, false, 2);
+    engine.setPaused(false);
+    engine.debugSpawnImmediateWave();
+  },
+  loadCh1BossDemo: () => {
+    inRun = true;
+    inSandbox = false;
+    chapterIndex = 1;
+    pathIndex = 9;
+    titleOverlay.classList.add('hidden');
+    modalOverlay.classList.add('hidden');
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    syncTouchUI();
+    engine.loadChamber(9, 4242, 'boss', 1, computeCombatModifiers(runBuild, meta), loopIndex, 0, false, 1);
+    engine.setPaused(false);
+    engine.debugSpawnImmediateWave();
+  },
+  addCompoundDemo: (organ: OrganId, family: CompoundFamily) => {
+    attachCompound(runBuild, organ, family);
+    renderLoadoutPips();
+    engine.applyModifiers(computeCombatModifiers(runBuild, meta));
+  },
+  getEnemyStates: () => engine.getEnemyStates(),
+  tagEnemyEmpathyDemo: (idx = 0, dur = 6.0, radius = 420) => engine.debugTagEnemyEmpathy(idx, dur, radius),
+  damageEnemyDemo: (idx = 0, dmg = 100) => engine.debugDamageEnemy(idx, dmg),
+  spawnImmediateWaveDemo: () => engine.debugSpawnImmediateWave(),
   openSettingsDemo: () => showSettingsModal(false),
   openCodexDemo: () => showBuildInspectorModal('codex'),
   getSavedRun: () => loadActiveRun(),
@@ -1814,12 +2012,13 @@ syncTouchUI();
   loadVaultDemo: () => {
     inRun = true;
     inSandbox = false;
+    chapterIndex = 1;
     pathIndex = 2;
     titleOverlay.classList.add('hidden');
     hudTop.classList.remove('hidden');
     hudBottom.classList.remove('hidden');
     syncTouchUI();
-    engine.loadChamber(2, 4242, 'combat', 2, computeCombatModifiers(runBuild, meta), loopIndex, 0, true);
+    engine.loadChamber(2, 4242, 'combat', 2, computeCombatModifiers(runBuild, meta), loopIndex, 0, true, 1);
     engine.setPaused(false);
   },
 };

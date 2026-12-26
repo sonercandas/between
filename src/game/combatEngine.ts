@@ -1,6 +1,7 @@
 import { audio } from '../audio/synth';
 import { CombatModifiers, WeaponId, getWeaponById } from '../data/roguelikeProgression';
 import { hapticPulse } from '../utils/haptics';
+import { BossVariant } from './models3d';
 import {
   EnemyKind,
   GraphicRenderer,
@@ -8,6 +9,8 @@ import {
   RenderBeam,
   RenderBullet,
   RenderCallout,
+  RenderDamageNumber,
+  RenderDashGhost,
   RenderEgoWave,
   RenderEnemy,
   RenderExitPortal,
@@ -121,6 +124,10 @@ interface InternalEnemy extends RenderEnemy {
   blinkWindup?: number;
   flinchTimer: number;
   slowTimer: number;
+  empathyTimer: number;
+  phaseInvulnTimer: number;
+  bossVariant?: BossVariant;
+  wardenChargeTimer?: number;
   isDummy?: boolean;
   dummyTurret?: boolean;
   dummyHomeX?: number;
@@ -226,7 +233,12 @@ export class CombatEngine {
   private slashCircleR = 66;
   private deathDefianceLeft = 0;
 
-  // Set & Setting runtime states
+  // Set & Setting + Chapter + Empathogen runtime states
+  private chapterIndex: 1 | 2 = 1;
+  private dashDrTimer = 0;
+  private linkedKillRefundCd = 0;
+  private dashLinkedCutUsed = false;
+  private swingEmpathyHealUsed = false;
   private stillTimer = 0;
   private lettingGoShield = false;
   private lettingGoCooldown = 0;
@@ -273,6 +285,14 @@ export class CombatEngine {
   private vaultBonusClaimed = false;
   private actionFlash: { x: number; y: number; color: string; strength: number } | null = null;
   private sandboxCanisterRespawns: Array<{ id: string; timer: number }> = [];
+  private dashGhosts: RenderDashGhost[] = [];
+  private dashGhostTick = 0;
+  private dmgNumbers: RenderDamageNumber[] = [];
+  private playerHurtFlash = 0;
+  private killsRun = 0;
+  private peakHitRun = 0;
+  private canistersRun = 0;
+  private perfectDodgesRun = 0;
   private decals: RenderFloorDecal[] = [];
   private particles: RenderParticle[] = [];
   private callouts: RenderCallout[] = [];
@@ -361,8 +381,13 @@ export class CombatEngine {
 
   public healPlayer(amount: number): void {
     if (!this.player) return;
+    const prevHp = this.player.hp;
     const scaled = Math.max(1, Math.round(amount * (this.mods?.healMult ?? 1)));
     this.player.hp = Math.min(this.player.maxHp, this.player.hp + scaled);
+    const healed = Math.round(this.player.hp - prevHp);
+    if (healed > 0) {
+      this.spawnDamageNumber(this.player.x, this.player.y - 24, `+${healed}`, '#34f5a8', 1.05, false);
+    }
     this.spawnCallout(`+${scaled} HP`, this.player.x, this.player.y - 36, '#34f5a8', '#0b0b10', '#ffffff', 0.88);
     this.emitHud();
   }
@@ -412,6 +437,10 @@ export class CombatEngine {
     this.fixationHits = 0;
     this.dashCount = 0;
     this.attackLockTimer = 0;
+    this.dashGhosts = [];
+    this.dashGhostTick = 0;
+    this.dmgNumbers = [];
+    this.playerHurtFlash = 0;
     this.clockPhase = 0;
     this.clockLastBeatIdx = -1;
     this.waterUsedChamber = false;
@@ -561,6 +590,8 @@ export class CombatEngine {
       dashTime: 0,
       flinchTimer: 0,
       slowTimer: 0,
+      empathyTimer: 0,
+      phaseInvulnTimer: 0,
       isDummy: true,
       dummyTurret: turret,
       dummyHomeX: x,
@@ -748,6 +779,14 @@ export class CombatEngine {
     this.comboStep = 1;
     this.comboResetTimer = 0;
     this.attackLockTimer = 0;
+    this.killsRun = 0;
+    this.peakHitRun = 0;
+    this.canistersRun = 0;
+    this.perfectDodgesRun = 0;
+    this.dashGhosts = [];
+    this.dashGhostTick = 0;
+    this.dmgNumbers = [];
+    this.playerHurtFlash = 0;
     this.player = {
       x: 200,
       y: 300,
@@ -780,11 +819,14 @@ export class CombatEngine {
     mods: CombatModifiers,
     loopIndex = 1,
     bonusElites = 0,
-    isVault = false
+    isVault = false,
+    chapterIndex: 1 | 2 = 1
   ): void {
     this.mods = mods;
+    this.chapterIndex = chapterIndex;
     this.loopIndex = Math.max(1, loopIndex);
     audio.setLoopTier(this.loopIndex);
+    audio.setChapter(this.chapterIndex);
     this.bonusElitesChamber = Math.max(0, bonusElites);
     this.singingCubes = [];
     this.bossPatternIdx = 0;
@@ -795,8 +837,16 @@ export class CombatEngine {
     this.actionFlash = null;
     this.sandboxCanisterRespawns = [];
     this.maxCastCharges = mods.maxCastCharges;
+    this.dashDrTimer = 0;
+    this.linkedKillRefundCd = 0;
+    this.dashLinkedCutUsed = false;
+    this.swingEmpathyHealUsed = false;
     this.stillTimer = 0;
     this.attackLockTimer = 0;
+    this.dashGhosts = [];
+    this.dashGhostTick = 0;
+    this.dmgNumbers = [];
+    this.playerHurtFlash = 0;
     this.lettingGoShield = false;
     this.lettingGoCooldown = 0;
     this.fixationTargetId = -1;
@@ -815,7 +865,12 @@ export class CombatEngine {
     this.clearBreathTimer = 0;
     this.clearPendingKind = null;
 
-    this.stage = generateStage(chamberIndex, runSeed, mode === 'boss' || mode === 'miniboss');
+    this.stage = generateStage(
+      chamberIndex,
+      runSeed,
+      mode === 'boss' || mode === 'miniboss',
+      chapterIndex
+    );
     this.threshold = 0;
     this.phase = 'baseline';
     this.lastSurgeTime = -10;
@@ -874,10 +929,14 @@ export class CombatEngine {
     } else if (mode !== 'calm') {
       this.spawnCallout(
         mode === 'boss'
-          ? 'GUARDIAN: THE DEFAULT MODE'
+          ? chapterIndex === 2
+            ? "GUARDIAN: THE OBSERVER'S LENS"
+            : 'GUARDIAN: THE DEFAULT MODE'
           : mode === 'miniboss'
-          ? 'MID-BOSS: THE CALIBRATOR'
-          : this.stage.name,
+            ? chapterIndex === 2
+              ? 'MID-BOSS: THE KALEIDOSCOPE WARDEN'
+              : 'MID-BOSS: THE CALIBRATOR'
+            : this.stage.name,
         this.stage.playerSpawn.x,
         this.stage.playerSpawn.y - 68,
         mode === 'boss' || mode === 'miniboss' ? '#ff168a' : '#c6ff00',
@@ -887,6 +946,60 @@ export class CombatEngine {
       );
     }
     this.paused = false;
+    this.emitHud();
+  }
+
+  public getEnemyStates(): Array<{
+    id: number;
+    kind: EnemyKind;
+    hp: number;
+    maxHp: number;
+    armor: number;
+    empathyTimer: number;
+    bossVariant?: BossVariant;
+    bossStage?: number;
+    phaseInvulnTimer: number;
+    x: number;
+    y: number;
+  }> {
+    return this.enemies.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      hp: Math.round(e.hp),
+      maxHp: e.maxHp,
+      armor: Math.round(e.armor),
+      empathyTimer: Number(e.empathyTimer.toFixed(2)),
+      bossVariant: e.bossVariant,
+      bossStage: e.bossStage,
+      phaseInvulnTimer: Number(e.phaseInvulnTimer.toFixed(2)),
+      x: Math.round(e.x),
+      y: Math.round(e.y),
+    }));
+  }
+
+  public debugTagEnemyEmpathy(idx = 0, duration = 6.0, radius = 420): number {
+    const tgt = this.enemies[idx];
+    if (!tgt) return 0;
+    this.applyEmpathyTag(tgt, duration, radius);
+    return this.enemies.filter((e) => e.empathyTimer > 0).length;
+  }
+
+  public debugDamageEnemy(idx = 0, dmg = 100): boolean {
+    const tgt = this.enemies[idx];
+    if (!tgt) return false;
+    this.damageEnemy(tgt, dmg, true, false, false, false);
+    return true;
+  }
+
+  public debugSpawnImmediateWave(): void {
+    this.pendingSpawns = [];
+    this.initialWaveQueued = true;
+    this.waveDelayTimer = 0;
+    this.spawnWave(0);
+    for (const sp of this.pendingSpawns) {
+      this.spawnEnemyAt(sp.kind, sp.x, sp.y, sp.freq, sp.hpOverride, !!sp.isElite);
+    }
+    this.pendingSpawns = [];
     this.emitHud();
   }
 
@@ -956,6 +1069,45 @@ export class CombatEngine {
     return true;
   }
 
+  public getRunTelemetry(): {
+    kills: number;
+    peakHit: number;
+    canisters: number;
+    perfectDodges: number;
+  } {
+    return {
+      kills: this.killsRun,
+      peakHit: this.peakHitRun,
+      canisters: this.canistersRun,
+      perfectDodges: this.perfectDodgesRun,
+    };
+  }
+
+  private spawnDamageNumber(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    scale = 1,
+    isCrit = false
+  ): void {
+    const jitterX = (Math.random() - 0.5) * 26;
+    const life = isCrit ? 0.82 : 0.62;
+    this.dmgNumbers.push({
+      x: x + jitterX,
+      y,
+      text,
+      color,
+      scale,
+      life,
+      maxLife: life,
+      isCrit,
+    });
+    if (this.dmgNumbers.length > 40) {
+      this.dmgNumbers.splice(0, this.dmgNumbers.length - 40);
+    }
+  }
+
   private triggerFlash(x: number, y: number, color: string, strength = 1.0): void {
     this.actionFlash = { x, y, color, strength };
   }
@@ -964,6 +1116,7 @@ export class CombatEngine {
     if (can.detonated) return;
     can.detonated = true;
     can.fuseTimer = 0;
+    this.canistersRun++;
     const isVolatile = can.kind === 'volatile';
     const blastR = isVolatile ? 185 : 195;
     const loopScale = 1 + (this.loopIndex - 1) * 0.25;
@@ -997,7 +1150,7 @@ export class CombatEngine {
         } else if (!isVolatile) {
           e.slowTimer = Math.max(e.slowTimer, 3.5);
         }
-        this.damageEnemy(e, baseDmg, true, true, isVolatile);
+        this.damageEnemy(e, baseDmg, true, true, isVolatile, false, 0.07);
       }
     }
     if (isVolatile) {
@@ -1058,6 +1211,7 @@ export class CombatEngine {
     this.player.slashAngle = this.player.aimAngle;
     this.player.slashDir *= -1;
     this.slashHitSet.clear();
+    this.swingEmpathyHealUsed = false;
 
     const lungeAng = this.player.aimAngle;
     let sx = this.player.x + Math.cos(lungeAng) * 70;
@@ -1439,7 +1593,18 @@ export class CombatEngine {
     const blinkBoost = this.mods.dashBlinkGap || this.phase === 'breakthrough';
     this.player.dashTimer = 0.24;
     this.dashWasActive = true;
+    this.dashLinkedCutUsed = false;
     this.dashTrailHitSet.clear();
+    if (this.mods.dashEmpathyDr > 0) {
+      this.dashDrTimer = 1.8;
+    }
+    if (this.mods.dashEmpathyRadius > 0) {
+      for (const e of this.enemies) {
+        if (Math.hypot(e.x - this.player.x, e.y - this.player.y) <= this.mods.dashEmpathyRadius + e.r) {
+          this.applyEmpathyTag(e, 5.5, 0);
+        }
+      }
+    }
     this.player.jumpZ = 0;
     // Strictly cap dash invulnerability at <= 82% of Dash CD so permanent invincibility is impossible!
     const maxDashInvuln = Math.min(
@@ -1466,6 +1631,18 @@ export class CombatEngine {
 
     audio.sfxDash();
     hapticPulse('dash');
+    this.dashGhostTick = 0.036;
+    this.dashGhosts.push({
+      x: originX,
+      y: originY,
+      yaw: Math.atan2(dx / len, dy / len),
+      life: 0.28,
+      maxLife: 0.28,
+      color: this.phase === 'breakthrough' ? '#ffd54f' : this.freq === 'hyperspace' ? '#ff2a9d' : '#00e5ff',
+    });
+    if (this.dashGhosts.length > 6) {
+      this.dashGhosts.splice(0, this.dashGhosts.length - 6);
+    }
     this.spawnParticles(
       originX,
       originY,
@@ -1686,8 +1863,8 @@ export class CombatEngine {
         e.vx += (dx / dist) * kb;
         e.vy += (dy / dist) * kb;
         const appliedDmg =
-          e.kind === 'boss' ? Math.min(rawDmg, Math.round(e.maxHp * 0.24)) : rawDmg;
-        this.damageEnemy(e, appliedDmg, true, false);
+          e.kind === 'boss' ? Math.min(rawDmg, Math.round(e.maxHp * 0.12)) : rawDmg;
+        this.damageEnemy(e, appliedDmg, true, false, false, false, 0.12);
       }
       if (this.mods.egoSlowDuration > 0 && e.hp > 0) {
         e.slowTimer = Math.max(e.slowTimer, this.mods.egoSlowDuration);
@@ -1953,11 +2130,19 @@ export class CombatEngine {
 
   private spawnWave(waveIdx: number): void {
     const L = this.loopIndex;
+    const isCh2 = this.chapterIndex === 2;
     const loopBossHpMult = 1 + (L - 1) * 0.65 + Math.pow(L - 1, 1.45) * 0.25;
 
     if (this.chamberMode === 'boss' || this.chamberMode === 'miniboss') {
       const isFinalBoss = this.chamberMode === 'boss';
-      const bossHp = Math.round((isFinalBoss ? 1400 : 960) * loopBossHpMult);
+      const baseBossHp = isCh2
+        ? isFinalBoss
+          ? 22000
+          : 13500
+        : isFinalBoss
+          ? 14000
+          : 7800;
+      const bossHp = Math.round(baseBossHp * loopBossHpMult);
       this.queuePendingSpawn(
         'boss',
         this.stage.worldW * 0.5,
@@ -1967,10 +2152,18 @@ export class CombatEngine {
         1.25,
         false
       );
-      this.queuePendingSpawn('sentinel', this.stage.worldW * 0.36, this.stage.worldH * 0.45, 'lucid', undefined, 1.15, true);
-      this.queuePendingSpawn('mortar', this.stage.worldW * 0.64, this.stage.worldH * 0.45, 'hyperspace', undefined, 1.15, L >= 2);
-      if (isFinalBoss) {
-        this.queuePendingSpawn('stalker', this.stage.worldW * 0.5, this.stage.worldH * 0.34, 'hyperspace', undefined, 1.2, true);
+      if (isCh2) {
+        this.queuePendingSpawn('warden', this.stage.worldW * 0.36, this.stage.worldH * 0.45, 'lucid', undefined, 1.15, true);
+        this.queuePendingSpawn('lotus', this.stage.worldW * 0.64, this.stage.worldH * 0.45, 'hyperspace', undefined, 1.15, L >= 2);
+        if (isFinalBoss) {
+          this.queuePendingSpawn('lotus', this.stage.worldW * 0.5, this.stage.worldH * 0.34, 'lucid', undefined, 1.2, true);
+        }
+      } else {
+        this.queuePendingSpawn('sentinel', this.stage.worldW * 0.36, this.stage.worldH * 0.45, 'lucid', undefined, 1.15, true);
+        this.queuePendingSpawn('mortar', this.stage.worldW * 0.64, this.stage.worldH * 0.45, 'hyperspace', undefined, 1.15, L >= 2);
+        if (isFinalBoss) {
+          this.queuePendingSpawn('stalker', this.stage.worldW * 0.5, this.stage.worldH * 0.34, 'hyperspace', undefined, 1.2, true);
+        }
       }
       if (L >= 3) {
         this.queuePendingSpawn('jester', this.stage.worldW * 0.5, this.stage.worldH * 0.62, 'hyperspace', undefined, 1.3, true);
@@ -1980,24 +2173,27 @@ export class CombatEngine {
 
     const loopExtraFoes = Math.min(4, Math.floor((L - 1) * 1.1));
     const baseCount = Math.min(13, 5 + Math.floor(this.chamberIndex * 0.7) + waveIdx + loopExtraFoes);
-    const pool: EnemyKind[] =
-      L >= 2
-        ? ['sentinel', 'mortar', 'stalker', 'jester', 'hound', 'weaver', 'acolyte']
+    const pool: EnemyKind[] = isCh2
+      ? this.chamberIndex <= 2
+        ? ['lotus', 'warden', 'stalker', 'sentinel', 'mortar']
+        : ['lotus', 'warden', 'jester', 'sentinel', 'mortar', 'stalker']
+      : L >= 2
+        ? ['sentinel', 'mortar', 'stalker', 'jester', 'hound', 'weaver', 'acolyte', 'lotus', 'warden']
         : this.chamberIndex === 0
-        ? waveIdx === 0
-          ? ['hound', 'weaver', 'sentinel', 'hound', 'acolyte']
-          : ['hound', 'mortar', 'stalker', 'sentinel', 'weaver']
-        : this.chamberIndex <= 2
-        ? ['hound', 'sentinel', 'mortar', 'stalker', 'weaver', 'acolyte']
-        : ['sentinel', 'mortar', 'stalker', 'jester', 'hound', 'acolyte'];
+          ? waveIdx === 0
+            ? ['hound', 'weaver', 'sentinel', 'hound', 'acolyte']
+            : ['hound', 'mortar', 'stalker', 'sentinel', 'weaver']
+          : this.chamberIndex <= 2
+            ? ['hound', 'sentinel', 'mortar', 'stalker', 'weaver', 'acolyte']
+            : ['sentinel', 'mortar', 'stalker', 'jester', 'hound', 'acolyte'];
 
     // Spawn 1-2 Armored Elites per wave (+ extra Elites on higher Loops or Elite Trace Vault routes!)
     const baseElites =
-      this.chamberIndex === 0 && waveIdx === 0 && L === 1
+      !isCh2 && this.chamberIndex === 0 && waveIdx === 0 && L === 1
         ? 0
-        : this.chamberIndex >= 3 || waveIdx >= 1
-        ? 2
-        : 1;
+        : this.chamberIndex >= 3 || waveIdx >= 1 || isCh2
+          ? 2
+          : 1;
     const eliteSlots = Math.min(baseCount, baseElites + Math.min(3, L - 1) + this.bonusElitesChamber);
 
     for (let i = 0; i < baseCount; i++) {
@@ -2009,7 +2205,6 @@ export class CombatEngine {
         sp.preferredFreq ??
         (kind === 'jester' || kind === 'stalker' ? 'hyperspace' : i % 2 === 0 ? 'lucid' : 'hyperspace');
       const isElite = i < eliteSlots;
-      // Slight staggered summoning durations so waves emerge organically!
       this.queuePendingSpawn(
         kind,
         sp.x + jitterX,
@@ -2031,29 +2226,47 @@ export class CombatEngine {
     isElite = false
   ): void {
     const L = this.loopIndex;
+    const isCh2 = this.chapterIndex === 2;
+    const chapterHpMult = isCh2 ? 1.85 : 1.0;
     const loopHpMult = 1 + (L - 1) * 0.52 + Math.pow(L - 1, 1.45) * 0.18;
     const loopArmorMult = 1 + (L - 1) * 0.38;
-    const depthMult = (1 + this.chamberIndex * 0.12) * loopHpMult;
+    const depthMult = (1 + this.chamberIndex * 0.16) * chapterHpMult * loopHpMult;
     const stats: Record<Exclude<EnemyKind, 'boss'>, { r: number; hp: number }> = {
-      hound: { r: 17, hp: Math.round(88 * depthMult) },
-      weaver: { r: 19, hp: Math.round(104 * depthMult) },
-      acolyte: { r: 18, hp: Math.round(120 * depthMult) },
-      jester: { r: 21, hp: Math.round(138 * depthMult) },
-      sentinel: { r: 20, hp: Math.round(115 * depthMult) },
-      mortar: { r: 22, hp: Math.round(128 * depthMult) },
-      stalker: { r: 16, hp: Math.round(92 * depthMult) },
+      hound: { r: 17, hp: Math.round(205 * depthMult) },
+      weaver: { r: 19, hp: Math.round(245 * depthMult) },
+      acolyte: { r: 18, hp: Math.round(285 * depthMult) },
+      jester: { r: 21, hp: Math.round(330 * depthMult) },
+      sentinel: { r: 20, hp: Math.round(270 * depthMult) },
+      mortar: { r: 22, hp: Math.round(310 * depthMult) },
+      stalker: { r: 16, hp: Math.round(225 * depthMult) },
+      lotus: { r: 21, hp: Math.round(340 * depthMult) },
+      warden: { r: 22, hp: Math.round(410 * depthMult) },
     };
-    const st = kind === 'boss' ? { r: 44, hp: hpOverride ?? 1400 } : stats[kind];
-    const eliteMult = isElite && kind !== 'boss' ? 1.32 : 1.0;
+    const st =
+      kind === 'boss'
+        ? { r: 46, hp: hpOverride ?? (isCh2 ? 22000 : 14000) }
+        : stats[kind];
+    const eliteMult = isElite && kind !== 'boss' ? 1.38 : 1.0;
     const finalHp = hpOverride ?? Math.round(st.hp * eliteMult);
     const maxArmor =
       isElite && kind !== 'boss'
         ? Math.round(
-            (85 + this.chamberIndex * 14) *
+            (155 + this.chamberIndex * 24) *
+              chapterHpMult *
               loopArmorMult *
-              (kind === 'sentinel' || kind === 'jester' ? 1.15 : 1.0)
+              (kind === 'sentinel' || kind === 'jester' || kind === 'warden' ? 1.2 : 1.0)
           )
         : 0;
+    const bossVariant: BossVariant | undefined =
+      kind === 'boss'
+        ? isCh2
+          ? this.chamberMode === 'miniboss'
+            ? 'ch2_miniboss'
+            : 'ch2_boss'
+          : this.chamberMode === 'miniboss'
+            ? 'ch1_miniboss'
+            : 'ch1_boss'
+        : undefined;
     const solidPt = isPointSupported(this.stage, x, y, 'lucid', 0)
       ? { x, y }
       : findNearestSolidPoint(this.stage, x, y);
@@ -2067,6 +2280,7 @@ export class CombatEngine {
       vy: 0,
       r: isElite && kind !== 'boss' ? Math.round(st.r * 1.14) : st.r,
       hp: finalHp,
+      displayHp: finalHp,
       maxHp: finalHp,
       armor: maxArmor,
       maxArmor,
@@ -2074,6 +2288,8 @@ export class CombatEngine {
       staggerTimer: 0,
       flinchTimer: 0,
       slowTimer: 0,
+      empathyTimer: 0,
+      phaseInvulnTimer: 0,
       freq,
       tags: 0,
       hitFlash: 0,
@@ -2089,6 +2305,7 @@ export class CombatEngine {
       laserAngle: 0,
       bossStage: kind === 'boss' ? 1 : undefined,
       isMiniboss: kind === 'boss' && this.chamberMode === 'miniboss',
+      bossVariant,
     });
     this.spawnParticles(solidPt.x, solidPt.y, isElite ? '#ffd500' : kind === 'boss' ? '#ffd500' : '#00f0ff', 10, 'spark');
   }
@@ -2187,6 +2404,17 @@ export class CombatEngine {
         this.actionFlash = null;
       }
     }
+    if (this.playerHurtFlash > 0) {
+      this.playerHurtFlash = Math.max(0, this.playerHurtFlash - rawDt * 4.2);
+    }
+    for (let i = this.dashGhosts.length - 1; i >= 0; i--) {
+      this.dashGhosts[i].life -= rawDt;
+      if (this.dashGhosts[i].life <= 0) this.dashGhosts.splice(i, 1);
+    }
+    for (let i = this.dmgNumbers.length - 1; i >= 0; i--) {
+      this.dmgNumbers[i].life -= rawDt;
+      if (this.dmgNumbers[i].life <= 0) this.dmgNumbers.splice(i, 1);
+    }
     const slowScale = this.slowMoTimer > 0 ? 0.32 : 1.0;
     audio.setSlowMo(this.slowMoTimer > 0 ? 0.75 : 0);
 
@@ -2228,6 +2456,8 @@ export class CombatEngine {
       this.flipAnim += rawDt * 2.8;
       if (this.flipAnim >= 1) this.flipAnim = 0;
     }
+    if (this.dashDrTimer > 0) this.dashDrTimer = Math.max(0, this.dashDrTimer - rawDt);
+    if (this.linkedKillRefundCd > 0) this.linkedKillRefundCd = Math.max(0, this.linkedKillRefundCd - rawDt);
 
     // Expanding 3D + 2D Ego Death shockwave animation
     if (this.egoWave) {
@@ -2600,6 +2830,22 @@ export class CombatEngine {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
       p.jumpZ = 0;
 
+      this.dashGhostTick -= dt;
+      if (this.dashGhostTick <= 0) {
+        this.dashGhostTick = 0.036;
+        this.dashGhosts.push({
+          x: p.x,
+          y: p.y,
+          yaw: Math.atan2(Math.cos(p.aimAngle), Math.sin(p.aimAngle)),
+          life: 0.28,
+          maxLife: 0.28,
+          color: this.phase === 'breakthrough' ? '#ffd54f' : this.freq === 'hyperspace' ? '#ff2a9d' : '#00e5ff',
+        });
+        if (this.dashGhosts.length > 6) {
+          this.dashGhosts.splice(0, this.dashGhosts.length - 6);
+        }
+      }
+
       // Bug #5 & #6 fix: Dash Compound (Bloom) uses per-dash hitSet (not blocked by hitFlash!) & magenta embers
       if (this.mods.dashTrailDamage > 0) {
         this.particles.push({
@@ -2637,10 +2883,45 @@ export class CombatEngine {
           this.spawnCallout('TAPESTRY BOUNCE!!', p.x, p.y - 38, '#ff6ec7', '#0b0b10', '#ffffff', 0.85);
         }
       }
+
+      // Empathogen Reaction (PULSE SYNC): passing near a Linked foe refunds 25% Dash CD once per dash
+      if (this.mods.dashLinkedCdCut && !this.dashLinkedCutUsed) {
+        for (const e of this.enemies) {
+          if (e.empathyTimer > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= 110 + e.r) {
+            this.dashLinkedCutUsed = true;
+            this.dashCooldown *= 0.75;
+            this.spawnParticles(p.x, p.y, '#c6ff00', 8, 'spark');
+            this.spawnCallout('PULSE SYNC!', p.x, p.y - 36, '#c6ff00', '#0b0b10', '#ffffff', 0.78);
+            break;
+          }
+        }
+      }
     } else {
-      // Dash Arrival trigger (DMT Hyperspace Blink & Poly-Synthesis Arrival Nova!)
+      // Dash Arrival trigger (DMT Hyperspace Blink, Poly-Synthesis Arrival Nova & Afterglow!)
       if (this.dashWasActive) {
         this.dashWasActive = false;
+        if (this.mods.dashAfterglowDmg > 0) {
+          const afterR = 155;
+          this.particles.push({
+            x: p.x,
+            y: p.y,
+            vx: 0,
+            vy: 0,
+            r: afterR,
+            color: '#ff7a45',
+            life: 0.34,
+            maxLife: 0.34,
+            shape: 'ring',
+          });
+          this.spawnParticles(p.x, p.y, '#ff7a45', 14, 'spark');
+          for (const e of this.enemies) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) <= afterR + e.r) {
+              this.applyEmpathyTag(e, 5.5, 0);
+              this.damageEnemy(e, this.mods.dashAfterglowDmg * this.getDamageScale(), false, true);
+            }
+          }
+          this.spawnCallout('AFTERGLOW!!', p.x, p.y - 36, '#ff7a45', '#0b0b10', '#ffffff', 0.86);
+        }
         if (this.mods.dashArrivalNovaDamage > 0) {
           const novaR = 175;
           this.particles.push({
@@ -2738,19 +3019,24 @@ export class CombatEngine {
       };
 
       // Hit enemies inside exact weapon shape
+      let finisherHitAny = false;
       for (const e of this.enemies) {
         if (this.slashHitSet.has(e.id)) continue;
         const res = testShapeHit(e.x, e.y, e.r);
         if (res.hit) {
           this.slashHitSet.add(e.id);
+          if (isFinisher) finisherHitAny = true;
           const dx = e.x - p.x;
           const dy = e.y - p.y;
           const dist = Math.hypot(dx, dy) || 1;
+          const isLinked = e.empathyTimer > 0;
 
           const phaseCritBonus =
             this.phase === 'breakthrough' ? 0.22 : this.phase === 'crossing' ? 0.12 : 0;
           const clockCrit = this.mods.hasTickingClock && this.isClockBeatWindow();
-          const rollCrit = Math.random() < this.mods.critChance + phaseCritBonus;
+          const rollCrit =
+            Math.random() <
+            this.mods.critChance + phaseCritBonus + (isLinked ? this.mods.slashLinkedCritBonus : 0);
           const isCrit = isFinisher || res.sweetSpot || clockCrit || rollCrit;
           const finMult = isFinisher
             ? weapon.finisherMult * (1 + this.mods.mantisScalpelRank * 0.25)
@@ -2758,9 +3044,6 @@ export class CombatEngine {
           const baseDmg = 28 * weapon.damageMult * finMult * this.mods.slashDamageMult * this.getDamageScale();
 
           // Clean non-double-dipping crit formula:
-          // - Normal hits: full crossingCritMult (1.35 base, scaling with Disso) + Pendulum Bullseye 1.35x floor
-          // - Finishers: already carry weapon.finisherMult, so add bonus crit power above 1.35x cleanly
-          // - Ticking Wall Clock: adds +15% rhythm bonus on top!
           let critMult = 1.0;
           if (isCrit) {
             if (!isFinisher) {
@@ -2776,7 +3059,12 @@ export class CombatEngine {
             }
             if (clockCrit) critMult *= 1.15;
           }
-          const dmg = baseDmg * critMult;
+          const dmg = baseDmg * critMult * (isLinked ? this.mods.slashLinkedDmgMult : 1.0);
+
+          if (isLinked && this.mods.slashEmpathyHeal > 0 && !this.swingEmpathyHealUsed) {
+            this.swingEmpathyHealUsed = true;
+            this.healPlayer(this.mods.slashEmpathyHeal);
+          }
 
           if (clockCrit) {
             this.spawnCallout('CLOCK BEAT CRIT!!', e.x, e.y - 48, '#ffd447', '#0b0b10', '#ffffff', 0.85);
@@ -2808,17 +3096,14 @@ export class CombatEngine {
           // Shape-specific knockback / pull:
           const armorRes = e.armor > 0 ? 0.25 : 1.0;
           if (this.slashShape === 'arc' && !isFinisher && e.kind !== 'boss') {
-            // Void Scythe pulls inward on hits 1-2
             const pull = 230 * armorRes;
             e.vx -= (dx / dist) * pull;
             e.vy -= (dy / dist) * pull;
           } else if (this.slashShape === 'rect') {
-            // Tuning Rod shoves foes straight down the corridor line!
             const kb = (e.kind === 'boss' ? 45 : isFinisher ? 340 : 210) * armorRes;
             e.vx += fx * kb;
             e.vy += fy * kb;
           } else if (this.slashShape === 'circle') {
-            // Astral Pendulum nudges foes slightly toward the circle center!
             const toCx = this.slashCircleX - e.x;
             const toCy = this.slashCircleY - e.y;
             const toCd = Math.hypot(toCx, toCy) || 1;
@@ -2845,10 +3130,37 @@ export class CombatEngine {
 
           const threshBase = (isFinisher ? 6.2 : 3.8) * weapon.thresholdMult;
           this.addThreshold(threshBase + this.mods.slashThresholdBonus * 0.5);
-          this.damageEnemy(e, dmg, isCrit, true, isFinisher);
+          this.damageEnemy(e, dmg, isCrit, true, isFinisher, false, 0.11, true);
+          if (isFinisher && this.mods.slashEmpathyLinkRadius > 0) {
+            this.applyEmpathyTag(e, 5.0, this.mods.slashEmpathyLinkRadius);
+          }
 
           this.hitStop = isFinisher ? 0.05 : 0.026;
           this.shakeMag = Math.max(this.shakeMag, isFinisher ? 9 : 5);
+        }
+      }
+
+      // Empathogen Reaction (EGO MERGE): finisher detonates coral Empathy Novas on every Linked foe once per swing
+      if (isFinisher && finisherHitAny && this.mods.slashEmpathyNovaDmg > 0) {
+        const novaDmg = this.mods.slashEmpathyNovaDmg * this.getDamageScale();
+        const linkedNow = this.enemies.filter((le) => le.hp > 0 && le.empathyTimer > 0);
+        for (const le of linkedNow) {
+          this.particles.push({
+            x: le.x,
+            y: le.y,
+            vx: 0,
+            vy: 0,
+            r: 115,
+            color: '#ff7a45',
+            life: 0.3,
+            maxLife: 0.3,
+            shape: 'ring',
+          });
+          this.spawnParticles(le.x, le.y, '#ff7a45', 8, 'spark');
+          this.damageEnemy(le, novaDmg, true, false, false, true);
+        }
+        if (linkedNow.length > 0) {
+          this.spawnCallout('EGO MERGE!!', p.x, p.y - 50, '#ff7a45', '#0b0b10', '#ffffff', 0.88);
         }
       }
 
@@ -2921,7 +3233,19 @@ export class CombatEngine {
       const e = this.enemies[i];
       if (e.hitFlash > 0) e.hitFlash -= dt;
       if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
-      const slowScale = e.slowTimer > 0 ? 0.52 : 1.0;
+      if (e.empathyTimer > 0) e.empathyTimer = Math.max(0, e.empathyTimer - dt);
+      if (e.phaseInvulnTimer > 0) e.phaseInvulnTimer = Math.max(0, e.phaseInvulnTimer - dt);
+      const curDisplayHp = e.displayHp ?? e.hp;
+      if (curDisplayHp > e.hp) {
+        e.displayHp = Math.max(
+          e.hp,
+          curDisplayHp - Math.max(e.maxHp * 0.52, (curDisplayHp - e.hp) * 4.5) * dt
+        );
+      } else {
+        e.displayHp = e.hp;
+      }
+      const empathySlow = this.mods.castEmpathySlow && e.empathyTimer > 0 ? 0.7 : 1.0;
+      const slowScale = (e.slowTimer > 0 ? 0.52 : 1.0) * empathySlow;
       const spdMult = baseSpdMult * slowScale;
       const cdMult = baseCdMult * slowScale;
 
@@ -3237,6 +3561,58 @@ export class CombatEngine {
             });
           }
         }
+      } else if (e.kind === 'lotus') {
+        // Chapter II: Stained Lotus — keeps mid-range (240..380px) and blooms 8-petal alternating rings
+        const moveSpd = 68 * spdMult;
+        if (dist > 380) {
+          e.x += (dx / dist) * moveSpd * dt;
+          e.y += (dy / dist) * moveSpd * dt;
+        } else if (dist < 220) {
+          e.x -= (dx / dist) * moveSpd * 0.85 * dt;
+          e.y -= (dy / dist) * moveSpd * 0.85 * dt;
+        }
+        e.aiTimer -= dt * cdMult;
+        if (e.aiTimer <= 0.62) e.telegraph = Math.min(1, (0.62 - e.aiTimer) / 0.62);
+        if (e.aiTimer <= 0) {
+          e.telegraph = 0;
+          e.aiTimer = 2.05 + Math.random() * 0.4;
+          const petals = 8;
+          const baseAng = e.phase + this.time * 0.4;
+          for (let k = 0; k < petals; k++) {
+            const ang = baseAng + (k / petals) * Math.PI * 2;
+            const shotFreq: Frequency = (k + Math.floor(e.phase)) % 2 === 0 ? e.freq : e.freq === 'lucid' ? 'hyperspace' : 'lucid';
+            this.spawnEnemyBullet(e.x, e.y, ang, 240, shotFreq, 13);
+          }
+          e.freq = e.freq === 'lucid' ? 'hyperspace' : 'lucid';
+          this.spawnParticles(e.x, e.y, '#7effcf', 8, 'spark');
+        }
+      } else if (e.kind === 'warden') {
+        // Chapter II: Emerald Warden — advances steadily, telegraphs 0.68s, lunges with 3-bolt rose-gold fan
+        if (e.dashTime > 0) {
+          e.dashTime -= dt;
+          e.x += e.dashVx * dt;
+          e.y += e.dashVy * dt;
+        } else {
+          e.aiTimer -= dt * cdMult;
+          if (dist < 340 && e.aiTimer <= 0.68) {
+            e.telegraph = Math.min(1, (0.68 - e.aiTimer) / 0.68);
+            if (e.aiTimer <= 0) {
+              e.telegraph = 0;
+              e.dashTime = 0.34;
+              e.dashVx = Math.cos(toPlayer) * 460 * spdMult;
+              e.dashVy = Math.sin(toPlayer) * 460 * spdMult;
+              for (let k = -1; k <= 1; k++) {
+                this.spawnEnemyBullet(e.x, e.y, toPlayer + k * 0.22, 290, e.freq, 13);
+              }
+              e.aiTimer = 2.2 + Math.random() * 0.4;
+            }
+          } else {
+            e.telegraph = 0;
+            const spd = 92 * spdMult;
+            e.x += (dx / dist) * spd * dt;
+            e.y += (dy / dist) * spd * dt;
+          }
+        }
       }
 
       // Apply knockback velocity & keep enemies cleanly on solid arena surfaces (zero bridge-drop cheese!)
@@ -3400,6 +3776,77 @@ export class CombatEngine {
     });
   }
 
+  private triggerBossPhaseTransition(boss: InternalEnemy): void {
+    boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
+    audio.sfxBossPhase();
+    hapticPulse('bossPhase');
+
+    const bossTitle =
+      boss.bossVariant === 'ch2_boss'
+        ? "OBSERVER'S LENS"
+        : boss.bossVariant === 'ch2_miniboss'
+          ? 'KALEIDOSCOPE WARDEN'
+          : boss.bossVariant === 'ch1_miniboss'
+            ? 'CALIBRATOR'
+            : 'DEFAULT MODE';
+
+    this.spawnCallout(
+      `${bossTitle} · PHASE ${boss.bossStage}`,
+      boss.x,
+      boss.y - 58,
+      boss.bossVariant?.startsWith('ch2') ? '#52ffca' : '#ff168a',
+      '#ffd500',
+      '#0b0b10',
+      1.16
+    );
+    this.shakeMag = Math.max(this.shakeMag, 14);
+    this.particles.push({
+      x: boss.x,
+      y: boss.y,
+      vx: 0,
+      vy: 0,
+      r: 220,
+      color: '#ffd54f',
+      life: 0.45,
+      maxLife: 0.45,
+      shape: 'ring',
+    });
+
+    // Clear enemy bullets into golden sparks so phase transitions feel crisp & fair
+    for (const b of this.bullets) {
+      if (!b.fromPlayer) {
+        this.spawnParticles(b.x, b.y, '#ffd54f', 2, 'spark');
+      }
+    }
+    this.bullets = this.bullets.filter((b) => b.fromPlayer);
+
+    // Lightly push player outward if standing point-blank during phase burst
+    const pdx = this.player.x - boss.x;
+    const pdy = this.player.y - boss.y;
+    const pdist = Math.hypot(pdx, pdy) || 1;
+    if (pdist < 135) {
+      this.player.vx += (pdx / pdist) * 320;
+      this.player.vy += (pdy / pdist) * 320;
+    }
+
+    // Queue 2 chapter-appropriate escorts via queuePendingSpawn (safe outside damageEnemy array iteration)
+    if (boss.bossVariant?.startsWith('ch2')) {
+      this.queuePendingSpawn('lotus', this.stage.worldW * 0.34, this.stage.worldH * 0.45, 'lucid', undefined, 1.0, false);
+      this.queuePendingSpawn('warden', this.stage.worldW * 0.66, this.stage.worldH * 0.52, 'hyperspace', undefined, 1.0, this.loopIndex >= 2);
+    } else {
+      this.queuePendingSpawn('hound', this.stage.worldW * 0.34, this.stage.worldH * 0.44, 'lucid', undefined, 1.0, false);
+      this.queuePendingSpawn(
+        boss.isMiniboss && this.loopIndex >= 2 ? 'sentinel' : 'hound',
+        this.stage.worldW * 0.66,
+        this.stage.worldH * 0.52,
+        'hyperspace',
+        undefined,
+        1.0,
+        false
+      );
+    }
+  }
+
   private updateBossAI(
     boss: InternalEnemy,
     dt: number,
@@ -3408,36 +3855,148 @@ export class CombatEngine {
     cdMult: number,
     isBreak: boolean
   ): void {
-    const hpRatio = boss.hp / boss.maxHp;
-    const isCalibrator = this.chamberMode === 'miniboss';
+    const isCalibrator = this.chamberMode === 'miniboss' && boss.bossVariant !== 'ch2_miniboss';
     const loopCadence = Math.max(0.76, 1 - (this.loopIndex - 1) * 0.06);
 
-    if (isCalibrator) {
-      // MID-BOSS: THE CALIBRATOR (2 Surgical Containment Phases)
-      const newStage = hpRatio < 0.5 ? 2 : 1;
-      if (newStage !== boss.bossStage) {
-        boss.bossStage = newStage;
-        boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
-        audio.sfxBossPhase();
-        hapticPulse('bossPhase');
-        this.spawnCallout(
-          `CALIBRATOR · PHASE ${newStage}`,
-          boss.x,
-          boss.y - 54,
-          '#ffd500',
-          '#0b0b10',
-          '#ffffff',
-          1.12
-        );
-        this.spawnEnemyAt('hound', this.stage.worldW * 0.36, this.stage.worldH * 0.45, 'lucid');
-        this.spawnEnemyAt(
-          this.loopIndex >= 2 ? 'sentinel' : 'hound',
-          this.stage.worldW * 0.64,
-          this.stage.worldH * 0.52,
-          'hyperspace'
-        );
-      }
+    // CHAPTER II MID-BOSS: THE KALEIDOSCOPE WARDEN (2 Phases)
+    if (boss.bossVariant === 'ch2_miniboss') {
+      const targetX = this.stage.worldW * 0.5 + Math.cos(this.time * 0.9) * 175;
+      const targetY = this.stage.worldH * 0.5 + Math.sin(this.time * 1.2) * 105;
+      boss.x += (targetX - boss.x) * Math.min(1, dt * 2.4);
+      boss.y += (targetY - boss.y) * Math.min(1, dt * 2.4);
 
+      boss.aiTimer -= dt * cdMult;
+      if (boss.aiTimer <= 0.56) boss.telegraph = (0.56 - boss.aiTimer) / 0.56;
+      if (boss.aiTimer <= 0) {
+        boss.telegraph = 0;
+        const step = this.bossPatternIdx % 3;
+        this.bossPatternIdx += 1;
+        boss.aiTimer = (boss.bossStage === 2 ? 1.5 : 1.88) * loopCadence;
+
+        if (step === 0) {
+          audio.sfxLaserCharge();
+          const baseAng = toPlayer + this.bossSpiralOffset * 0.4;
+          this.bossSpiralOffset += 0.3;
+          this.queueBossLaser(boss.x, boss.y, baseAng, 540, 0.88, 16, '#52ffca');
+          this.queueBossLaser(boss.x, boss.y, baseAng + Math.PI * 0.5, 540, 0.88, 16, '#ff9ec8');
+          if (boss.bossStage === 2) {
+            this.queueBossLaser(boss.x, boss.y, baseAng + Math.PI * 0.25, 540, 0.92, 16, '#ffd68a');
+          }
+        } else if (step === 1) {
+          const petals = boss.bossStage === 2 ? 14 : 10;
+          for (let k = 0; k < petals; k++) {
+            const a = this.bossSpiralOffset + (k / petals) * Math.PI * 2;
+            this.spawnEnemyBullet(boss.x, boss.y, a, k % 2 === 0 ? 255 : 215, k % 2 === 0 ? 'lucid' : 'hyperspace', 13);
+          }
+          this.bossSpiralOffset += 0.25;
+        } else {
+          audio.sfxMortarLaunch();
+          for (let k = 0; k < 2; k++) {
+            const pt = findNearestSolidPoint(
+              this.stage,
+              this.player.x + (k === 0 ? -55 : 55),
+              this.player.y + (k === 0 ? -45 : 45)
+            );
+            this.hazards.push({
+              x: pt.x,
+              y: pt.y,
+              r: 72,
+              timer: 0,
+              duration: 1.05,
+              dmg: 15,
+              color: '#ff9ec8',
+              kind: 'mortar',
+            });
+          }
+          for (let k = -2; k <= 3; k++) {
+            this.spawnEnemyBullet(boss.x, boss.y, toPlayer + (k - 0.5) * 0.18, 285, 'lucid', 13);
+          }
+        }
+      }
+      return;
+    }
+
+    // CHAPTER II GUARDIAN: THE OBSERVER'S LENS (3 Phases)
+    if (boss.bossVariant === 'ch2_boss') {
+      const targetX = this.stage.worldW * 0.5 + Math.cos(this.time * 0.75) * 135;
+      const targetY = this.stage.worldH * 0.5 + Math.sin(this.time * 1.0) * 85;
+      boss.x += (targetX - boss.x) * Math.min(1, dt * 2.1);
+      boss.y += (targetY - boss.y) * Math.min(1, dt * 2.1);
+
+      boss.aiTimer -= dt * cdMult;
+      if (boss.aiTimer <= 0.58) boss.telegraph = (0.58 - boss.aiTimer) / 0.58;
+      if (boss.aiTimer <= 0) {
+        boss.telegraph = 0;
+        const step = this.bossPatternIdx++;
+
+        if (boss.bossStage === 1) {
+          boss.aiTimer = 1.72 * loopCadence;
+          if (step % 2 === 0) {
+            const petals = 12 + (isBreak ? 4 : 0);
+            for (let k = 0; k < petals; k++) {
+              const a = toPlayer + (k / petals) * Math.PI * 2;
+              this.spawnEnemyBullet(boss.x, boss.y, a, 240, k % 2 === 0 ? 'lucid' : 'hyperspace', 14);
+            }
+          } else {
+            for (let k = -2; k <= 2; k++) {
+              this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.17, 295, 'lucid', 14);
+              this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.21 + 0.08, 225, 'hyperspace', 14);
+            }
+          }
+        } else if (boss.bossStage === 2) {
+          boss.aiTimer = 1.48 * loopCadence;
+          const p2 = step % 3;
+          if (p2 === 0) {
+            audio.sfxLaserCharge();
+            const base = toPlayer;
+            for (let k = 0; k < 3; k++) {
+              this.queueBossLaser(boss.x, boss.y, base + (k * Math.PI * 2) / 3, 600, 0.9, 17, '#52ffca');
+            }
+          } else if (p2 === 1) {
+            audio.sfxMortarLaunch();
+            for (let k = 0; k < 3; k++) {
+              const a = toPlayer + (k * Math.PI * 2) / 3;
+              const pt = findNearestSolidPoint(this.stage, this.player.x + Math.cos(a) * (k === 0 ? 0 : 125), this.player.y + Math.sin(a) * (k === 0 ? 0 : 125));
+              this.hazards.push({ x: pt.x, y: pt.y, r: 76, timer: 0, duration: 1.0, dmg: 16, color: '#ff8ab8', kind: 'mortar' });
+            }
+            for (let k = 0; k < 12; k++) {
+              this.spawnEnemyBullet(boss.x, boss.y, toPlayer + (k / 12) * Math.PI * 2, 235, boss.freq, 14);
+            }
+          } else {
+            for (let k = -3; k <= 3; k++) {
+              this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.16, 290, k % 2 === 0 ? 'lucid' : 'hyperspace', 14);
+            }
+          }
+        } else {
+          boss.aiTimer = 1.24 * loopCadence;
+          const p3 = step % 3;
+          if (p3 === 0) {
+            audio.sfxLaserCharge();
+            const rot = this.bossSpiralOffset * 0.5 + step * 0.22;
+            for (let k = 0; k < 4; k++) {
+              this.queueBossLaser(boss.x, boss.y, rot + (k * Math.PI) / 2, 620, 0.88, 18, k % 2 === 0 ? '#ffd68a' : '#ff5ca0');
+            }
+          } else if (p3 === 1) {
+            this.bossSpiralOffset += 0.36;
+            const count = 16 + (isBreak ? 4 : 0);
+            for (let k = 0; k < count; k++) {
+              const a = this.bossSpiralOffset + (k / count) * Math.PI * 2;
+              this.spawnEnemyBullet(boss.x, boss.y, a, k % 2 === 0 ? 270 : 215, k % 2 === 0 ? 'lucid' : 'hyperspace', 15);
+            }
+          } else {
+            audio.sfxMortarLaunch();
+            for (let k = 0; k < 4; k++) {
+              const a = toPlayer + (k * Math.PI) / 2;
+              const pt = findNearestSolidPoint(this.stage, this.player.x + Math.cos(a) * (k === 0 ? 0 : 120), this.player.y + Math.sin(a) * (k === 0 ? 0 : 120));
+              this.hazards.push({ x: pt.x, y: pt.y, r: 78, timer: 0, duration: 0.96, dmg: 16, color: '#ff8ab8', kind: 'mortar' });
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    if (isCalibrator) {
       // Orbit smoothly keeping disciplined mid-range containment pressure
       const targetX = this.stage.worldW * 0.5 + Math.cos(this.time * 0.95) * 165;
       const targetY = this.stage.worldH * 0.5 + Math.sin(this.time * 1.3) * 95;
@@ -3453,7 +4012,6 @@ export class CombatEngine {
         boss.aiTimer = (boss.bossStage === 2 ? 1.58 : 1.95) * loopCadence;
 
         if (step === 0) {
-          // 1. Precision Mortar Triangulation (player + 2 flanking vectors)
           audio.sfxMortarLaunch();
           const count = boss.bossStage === 2 ? 3 : 2;
           for (let k = 0; k < count; k++) {
@@ -3474,13 +4032,11 @@ export class CombatEngine {
             });
           }
         } else if (step === 1) {
-          // 2. Surgical Cross-Laser Lock centered through the player
           audio.sfxLaserCharge();
           const baseAng = boss.bossStage === 2 ? Math.PI * 0.25 : 0;
           this.queueBossLaser(this.player.x, this.player.y, baseAng, 440, 0.85, 16, '#00f0ff');
           this.queueBossLaser(this.player.x, this.player.y, baseAng + Math.PI * 0.5, 440, 0.85, 16, '#ff2a55');
         } else {
-          // 3. Containment Pulse Fan (tight Lucid + offset Hyperspace)
           const half = boss.bossStage === 2 || isBreak ? 3 : 2;
           for (let k = -half; k <= half; k++) {
             this.spawnEnemyBullet(boss.x, boss.y, toPlayer + k * 0.16, 285, 'lucid', 12);
@@ -3493,27 +4049,7 @@ export class CombatEngine {
       return;
     }
 
-    // GUARDIAN: THE DEFAULT MODE (3 Escalating Phases)
-    const newStage = hpRatio < 0.35 ? 3 : hpRatio < 0.7 ? 2 : 1;
-    if (newStage !== boss.bossStage) {
-      boss.bossStage = newStage;
-      boss.freq = boss.freq === 'lucid' ? 'hyperspace' : 'lucid';
-      audio.sfxBossPhase();
-      hapticPulse('bossPhase');
-      this.spawnCallout(
-        `DEFAULT MODE · PHASE ${newStage}`,
-        boss.x,
-        boss.y - 54,
-        '#ff168a',
-        '#ffd500',
-        '#0b0b10',
-        1.15
-      );
-      this.spawnEnemyAt('hound', this.stage.worldW * 0.34, this.stage.worldH * 0.44, 'lucid');
-      this.spawnEnemyAt('hound', this.stage.worldW * 0.66, this.stage.worldH * 0.52, 'hyperspace');
-    }
-
-    // Smooth majestic hover over central dais
+    // Smooth majestic hover over central dais (GUARDIAN: THE DEFAULT MODE)
     const targetX = this.stage.worldW * 0.5 + Math.cos(this.time * 0.85) * 115;
     const targetY = this.stage.worldH * 0.5 + Math.sin(this.time * 1.1) * 75;
     boss.x += (targetX - boss.x) * Math.min(1, dt * 2.2);
@@ -3860,6 +4396,9 @@ export class CombatEngine {
               e.flinchTimer = Math.max(e.flinchTimer, 0.65);
             }
             this.damageEnemy(e, dmg, isCrit, true);
+            if (this.mods.castEmpathyRadius > 0) {
+              this.applyEmpathyTag(e, this.mods.castEmpathyDuration, this.mods.castEmpathyRadius);
+            }
 
             // Cast Compound (Bloom) OR Synesthesia Reaction: spawns bouncing ricochet shards on hit!
             if ((this.mods.castFractalOrbs || this.mods.castCascadeShards) && !b.isPrismRay) {
@@ -3900,11 +4439,34 @@ export class CombatEngine {
         if (distP <= b.r + 13) {
           if (p.dashTimer > 0) {
             // Perfect Phase Dash through a bullet!
+            this.perfectDodgesRun++;
             if (this.mods.dashPerfectSlowMo && this.slowMoTimer <= 0) {
               this.slowMoTimer = 0.42;
             }
             if (this.mods.dashPerfectCastRefund && this.castCharges < this.maxCastCharges) {
               this.castCharges = Math.min(this.maxCastCharges, this.castCharges + 1);
+            }
+            if (this.mods.dashEmpathyDodgeHeal > 0) {
+              this.healPlayer(this.mods.dashEmpathyDodgeHeal);
+            }
+            if (this.mods.dashDodgeLinkRadius > 0) {
+              for (const e of this.enemies) {
+                if (Math.hypot(e.x - p.x, e.y - p.y) <= this.mods.dashDodgeLinkRadius + e.r) {
+                  this.applyEmpathyTag(e, 5.5, 0);
+                  e.slowTimer = Math.max(e.slowTimer, 2.2);
+                }
+              }
+              this.particles.push({
+                x: p.x,
+                y: p.y,
+                vx: 0,
+                vy: 0,
+                r: this.mods.dashDodgeLinkRadius,
+                color: '#ff7a45',
+                life: 0.34,
+                maxLife: 0.34,
+                shape: 'ring',
+              });
             }
             this.bumpSync(0.4);
             this.addThreshold(9.0);
@@ -3942,6 +4504,7 @@ export class CombatEngine {
     const hasPrism = this.mods.crystalPrismRank > 0;
     const hasNova = this.mods.crystalNovaRank > 0;
     const hasSiphon = this.mods.crystalSiphonRank > 0;
+    const hasEmpathy = this.mods.castEmpathyRadius > 0;
 
     const sorted = [...this.enemies].sort(
       (a, b) =>
@@ -3950,7 +4513,7 @@ export class CombatEngine {
     );
 
     // Default (no Crystal Cast boon yet): clean single Ricochet bank-shot toward nearest enemy!
-    if (!hasPrism && !hasNova && !hasSiphon) {
+    if (!hasPrism && !hasNova && !hasSiphon && !hasEmpathy) {
       this.spawnParticles(mirror.x, mirror.y, '#00e5ff', 8, 'spark');
       const tgt = sorted[0];
       const ang = tgt
@@ -3995,6 +4558,9 @@ export class CombatEngine {
           ang = Math.atan2(tgt.y - mirror.y, tgt.x - mirror.x) + (isExtraBounce ? (i % 2 === 0 ? 0.06 : -0.06) : 0);
           targetDist = Math.hypot(tgt.x - mirror.x, tgt.y - mirror.y);
           this.damageEnemy(tgt, isExtraBounce ? baseDmg * 0.42 : baseDmg, true, !isExtraBounce);
+          if (hasEmpathy) {
+            this.applyEmpathyTag(tgt, this.mods.castEmpathyDuration, this.mods.castEmpathyRadius * 0.75);
+          }
         } else {
           ang = baseAng + (i - (rayCount - 1) * 0.5) * 0.42;
         }
@@ -4009,6 +4575,53 @@ export class CombatEngine {
           width: 7,
         });
       }
+    }
+
+    // 1B. Empathogen Cast: EMPATHY PRISM LINK / HIVEMIND PRISM — chains coral beams that tag foes together!
+    if (hasEmpathy) {
+      const hmR = this.mods.castHivemindRadius;
+      const targets =
+        hmR > 0
+          ? sorted.filter((e) => Math.hypot(e.x - mirror.x, e.y - mirror.y) <= hmR + e.r)
+          : sorted
+              .filter((e) => Math.hypot(e.x - mirror.x, e.y - mirror.y) <= 560 + e.r)
+              .slice(0, 3 + this.mods.castEmpathyPrismTargets);
+      const chainDmg = inBullet.dmg * 0.72 * this.mods.mirrorDamageMult;
+      this.spawnParticles(mirror.x, mirror.y, '#ff7a45', 14, 'spark');
+      this.particles.push({
+        x: mirror.x,
+        y: mirror.y,
+        vx: 0,
+        vy: 0,
+        r: hmR > 0 ? hmR : 220,
+        color: '#ff7a45',
+        life: 0.34,
+        maxLife: 0.34,
+        shape: 'ring',
+      });
+      for (const tgt of targets) {
+        this.beams.push({
+          x1: mirror.x,
+          y1: mirror.y,
+          x2: tgt.x,
+          y2: tgt.y,
+          color: '#ff7a45',
+          life: 0.26,
+          maxLife: 0.26,
+          width: 6.5,
+        });
+        this.applyEmpathyTag(tgt, this.mods.castEmpathyDuration, this.mods.castEmpathyRadius * 0.75);
+        this.damageEnemy(tgt, chainDmg, false, true);
+      }
+      this.spawnCallout(
+        hmR > 0 ? 'HIVEMIND PRISM!!' : 'EMPATHY PRISM!!',
+        mirror.x,
+        mirror.y - 42,
+        '#ff7a45',
+        '#0b0b10',
+        '#ffffff',
+        0.94
+      );
     }
 
     // 2. Bloom (Psych) Crystal Nova — exact 190 / 255 / 330px shock-ring around the crystal!
@@ -4072,27 +4685,86 @@ export class CombatEngine {
     }
   }
 
+  private applyEmpathyTag(
+    primary: InternalEnemy,
+    duration: number,
+    propagateRadius: number
+  ): void {
+    if (primary.hp <= 0) return;
+    primary.empathyTimer = Math.max(primary.empathyTimer, duration);
+    audio.sfxEmpathyLink();
+    this.particles.push({
+      x: primary.x,
+      y: primary.y,
+      vx: 0,
+      vy: 0,
+      r: primary.r + 24,
+      color: '#ff7a45',
+      life: 0.28,
+      maxLife: 0.28,
+      shape: 'ring',
+    });
+    if (propagateRadius > 0) {
+      for (const other of this.enemies) {
+        if (other.id === primary.id || other.hp <= 0) continue;
+        if (Math.hypot(other.x - primary.x, other.y - primary.y) <= propagateRadius + other.r) {
+          other.empathyTimer = Math.max(other.empathyTimer, duration);
+          this.beams.push({
+            x1: primary.x,
+            y1: primary.y,
+            x2: other.x,
+            y2: other.y,
+            color: '#ff7a45',
+            life: 0.22,
+            maxLife: 0.22,
+            width: 4.5,
+          });
+        }
+      }
+    }
+  }
+
   private damageEnemy(
     e: InternalEnemy,
     dmg: number,
     isCrit: boolean,
     grantsThreshold = true,
-    isFinisher = false
+    isFinisher = false,
+    fromSharedLink = false,
+    bossHitCapPct = 0.11,
+    isSlashHit = false
   ): void {
+    if (e.kind === 'boss' && e.phaseInvulnTimer > 0) {
+      this.spawnDamageNumber(e.x, e.y - 24, 'PHASE SHIELD', '#ffd54f', 1.0, false);
+      return;
+    }
+
     e.hitFlash = 0.11;
-    this.bumpSync(isCrit ? 0.16 : 0.08);
+    if (!fromSharedLink) {
+      this.bumpSync(isCrit ? 0.16 : 0.08);
+    }
 
     // Armored Elites absorb damage into their golden Aegis barrier first!
     if (e.armor > 0) {
-      const shredMult = (isFinisher ? 1.45 : isCrit ? 1.2 : 1.0) * this.mods.armorShredMult;
+      const linkedShred =
+        isSlashHit && e.empathyTimer > 0 ? this.mods.slashLinkedArmorShred : 0;
+      const shredMult =
+        (isFinisher ? 1.45 : isCrit ? 1.2 : 1.0) * (this.mods.armorShredMult + linkedShred);
       const armorDmg = dmg * shredMult;
       e.armor = Math.max(0, e.armor - armorDmg);
+      this.spawnDamageNumber(
+        e.x,
+        e.y - 16,
+        fromSharedLink ? `♥🛡${Math.round(armorDmg)}` : `🛡${Math.round(armorDmg)}`,
+        fromSharedLink ? '#ff7a45' : '#ffd54f',
+        0.92,
+        false
+      );
       if (e.isDummy) {
         this.recordSandboxHit(armorDmg);
       }
       this.spawnParticles(e.x, e.y, '#ffd500', isFinisher ? 14 : 8, 'spark');
       if (e.armor <= 0) {
-        // ARMOR SHATTER -> Stagger stun + +12% Threshold Surge!
         audio.sfxArmorBreak();
         e.staggerTimer = 1.75;
         e.telegraph = 0;
@@ -4120,7 +4792,7 @@ export class CombatEngine {
           '#ffffff',
           1.12
         );
-      } else {
+      } else if (!fromSharedLink) {
         audio.sfxArmorHit();
         if (isFinisher || e.isDummy) {
           this.spawnCallout(`${Math.round(armorDmg)} AEGIS`, e.x, e.y - 24, '#ffd500', '#0b0b10', '#ffffff', 0.74);
@@ -4130,17 +4802,92 @@ export class CombatEngine {
     }
 
     const staggerBonus = e.staggerTimer > 0 ? this.mods.staggerBonusMult : 1.0;
-    const finalDmg = dmg * staggerBonus;
+    let finalDmg = dmg * staggerBonus;
+    if (e.kind === 'boss') {
+      finalDmg = Math.min(finalDmg, Math.max(1, Math.round(e.maxHp * bossHitCapPct)));
+    }
+
+    let triggeredPhaseGate = false;
     if (e.isDummy) {
       this.recordSandboxHit(finalDmg);
       e.hp = e.maxHp; // Infinite HP!
+    } else if (e.kind === 'boss') {
+      if (e.isMiniboss) {
+        const gateHp = e.maxHp * 0.5;
+        if (e.bossStage === 1 && e.hp - finalDmg <= gateHp) {
+          e.hp = Math.ceil(gateHp);
+          e.bossStage = 2;
+          e.phaseInvulnTimer = 1.05;
+          triggeredPhaseGate = true;
+        } else {
+          e.hp -= finalDmg;
+        }
+      } else {
+        const g1 = e.maxHp * 0.68;
+        const g2 = e.maxHp * 0.34;
+        if (e.bossStage === 1 && e.hp - finalDmg <= g1) {
+          e.hp = Math.ceil(g1);
+          e.bossStage = 2;
+          e.phaseInvulnTimer = 1.05;
+          triggeredPhaseGate = true;
+        } else if (e.bossStage === 2 && e.hp - finalDmg <= g2) {
+          e.hp = Math.ceil(g2);
+          e.bossStage = 3;
+          e.phaseInvulnTimer = 1.05;
+          triggeredPhaseGate = true;
+        } else {
+          e.hp -= finalDmg;
+        }
+      }
+      this.peakHitRun = Math.max(this.peakHitRun, Math.round(finalDmg));
     } else {
       e.hp -= finalDmg;
+      this.peakHitRun = Math.max(this.peakHitRun, Math.round(finalDmg));
     }
-    audio.sfxHit();
+
+    if (fromSharedLink) {
+      this.spawnDamageNumber(e.x, e.y - 22, `♥${Math.round(finalDmg)}`, '#ff7a45', 0.92, false);
+    } else {
+      this.spawnDamageNumber(
+        e.x,
+        e.y - 18,
+        isCrit || isFinisher ? `${Math.round(finalDmg)}!` : `${Math.round(finalDmg)}`,
+        isCrit || isFinisher ? '#ffd500' : '#ffffff',
+        isFinisher ? 1.32 : isCrit ? 1.18 : 0.95,
+        isCrit || isFinisher
+      );
+      audio.sfxHit();
+    }
+
+    if (triggeredPhaseGate) {
+      this.triggerBossPhaseTransition(e);
+    }
+
+    // Non-recursive Empathogen shared sympathetic damage to all other Linked foes!
+    if (!fromSharedLink && e.empathyTimer > 0 && finalDmg > 1) {
+      const share = this.mods.castEmpathyShare > 0 ? this.mods.castEmpathyShare : 0.25;
+      const linkedOthers = this.enemies.filter(
+        (other) => other.id !== e.id && other.hp > 0 && other.empathyTimer > 0
+      );
+      for (const other of linkedOthers) {
+        const sharedDmg = finalDmg * share * (other.kind === 'boss' ? 0.45 : 1.0);
+        if (sharedDmg < 1) continue;
+        this.beams.push({
+          x1: e.x,
+          y1: e.y,
+          x2: other.x,
+          y2: other.y,
+          color: '#ff7a45',
+          life: 0.18,
+          maxLife: 0.18,
+          width: 3.5,
+        });
+        this.damageEnemy(other, sharedDmg, false, false, false, true);
+      }
+    }
 
     // Unarmored foes (no Aegis!) get flinched & have active attacks interrupted!
-    if (e.hp > 0 && e.kind !== 'boss' && grantsThreshold) {
+    if (!fromSharedLink && e.hp > 0 && e.kind !== 'boss' && grantsThreshold) {
       const wasAttacking =
         e.telegraph > 0.02 ||
         e.dashTime > 0 ||
@@ -4173,14 +4920,16 @@ export class CombatEngine {
       }
     }
 
-    const splatColor = isCrit
-      ? '#ffd500'
-      : this.freq === 'lucid'
-      ? '#00e5ff'
-      : '#ff168a';
-    this.spawnParticles(e.x, e.y, splatColor, isCrit ? 12 : 7, 'splat');
+    const splatColor = fromSharedLink
+      ? '#ff7a45'
+      : isCrit
+        ? '#ffd500'
+        : this.freq === 'lucid'
+          ? '#00e5ff'
+          : '#ff168a';
+    this.spawnParticles(e.x, e.y, splatColor, isCrit ? 12 : 6, 'splat');
 
-    if (isCrit || isFinisher || e.isDummy) {
+    if (!fromSharedLink && (isCrit || isFinisher || e.isDummy)) {
       if (isCrit || isFinisher) {
         hapticPulse('crit');
       }
@@ -4200,6 +4949,7 @@ export class CombatEngine {
     }
 
     if (e.hp <= 0) {
+      if (!e.isDummy) this.killsRun++;
       audio.sfxKill();
       if (grantsThreshold) {
         this.addThreshold(e.isElite ? 8.5 : 5.0);
@@ -4207,6 +4957,17 @@ export class CombatEngine {
       if (this.castCharges < this.maxCastCharges) {
         this.castCharges = Math.min(this.maxCastCharges, this.castCharges + 1);
         this.spawnCallout('+1 CAST ◈', e.x, e.y - 44, '#ffd500', '#0b0b10', '#ffffff', 0.76);
+      }
+      if (e.empathyTimer > 0) {
+        if (this.mods.castLinkedKillRefund && this.linkedKillRefundCd <= 0) {
+          this.linkedKillRefundCd = 1.2;
+          this.castCharges = Math.min(this.maxCastCharges, this.castCharges + 1);
+          this.spawnCallout('RESONANCE +1 ◈', e.x, e.y - 58, '#ff7a45', '#0b0b10', '#ffffff', 0.8);
+        }
+        if (this.mods.slashLinkedKillSurge > 0) {
+          this.addThreshold(this.mods.slashLinkedKillSurge);
+          this.healPlayer(4);
+        }
       }
       this.shakeMag = Math.max(this.shakeMag, e.kind === 'boss' ? 18 : e.isElite ? 11 : 7);
       const phaseTraceMult = this.phase === 'breakthrough' ? 1.5 : 1.0;
@@ -4220,15 +4981,15 @@ export class CombatEngine {
       this.spawnParticles(e.x, e.y, '#0b0b10', 10, 'splat');
       this.spawnParticles(e.x, e.y, splatColor, 14, 'spark');
       if (e.kind === 'boss') {
-        this.spawnCallout(
-          this.chamberMode === 'miniboss' ? 'CALIBRATOR SHATTERED!!' : 'DEFAULT MODE SHATTERED!!',
-          e.x,
-          e.y - 30,
-          '#c6ff00',
-          '#0b0b10',
-          '#ffffff',
-          1.25
-        );
+        const shatterMsg =
+          e.bossVariant === 'ch2_boss'
+            ? "OBSERVER'S LENS SHATTERED!!"
+            : e.bossVariant === 'ch2_miniboss'
+              ? 'KALEIDOSCOPE SHATTERED!!'
+              : e.bossVariant === 'ch1_miniboss'
+                ? 'CALIBRATOR SHATTERED!!'
+                : 'DEFAULT MODE SHATTERED!!';
+        this.spawnCallout(shatterMsg, e.x, e.y - 30, '#c6ff00', '#0b0b10', '#ffffff', 1.25);
       }
     }
   }
@@ -4281,9 +5042,14 @@ export class CombatEngine {
       label !== 'VOID FALL' && label !== 'SELF TEST'
         ? Math.min(2.3, 1 + (this.loopIndex - 1) * 0.18)
         : 1.0;
-    const appliedDmg = Math.max(1, Math.round(dmg * loopDmgMult));
+    const empathyDrMult =
+      this.dashDrTimer > 0 && this.mods.dashEmpathyDr > 0 && label !== 'VOID FALL'
+        ? 1 - this.mods.dashEmpathyDr
+        : 1.0;
+    const appliedDmg = Math.max(1, Math.round(dmg * loopDmgMult * empathyDrMult));
     p.hp = Math.max(0, p.hp - appliedDmg);
     p.hitFlash = 0.18;
+    this.playerHurtFlash = 1.0;
     const calmBonus = this.mods.mantisCalmRank > 0 ? Math.min(0.9, this.mods.mantisCalmRank * 0.42) : 0;
     p.invulnTimer = 0.75 + calmBonus;
     if (this.mods.mantisCalmRank > 0 && p.hp > 0 && label !== 'SELF TEST') {
@@ -4490,9 +5256,13 @@ export class CombatEngine {
     const boss = this.enemies.find((e) => e.kind === 'boss');
     const loopTag = this.loopIndex > 1 ? ` · LOOP ${this.loopIndex}` : '';
     const bossLabel = boss
-      ? this.chamberMode === 'miniboss'
-        ? `MID-BOSS: THE CALIBRATOR${loopTag}`
-        : `THE DEFAULT MODE${loopTag}`
+      ? boss.bossVariant === 'ch2_boss'
+        ? `THE OBSERVER'S LENS${loopTag}`
+        : boss.bossVariant === 'ch2_miniboss'
+          ? `MID-BOSS: THE KALEIDOSCOPE WARDEN${loopTag}`
+          : boss.bossVariant === 'ch1_miniboss'
+            ? `MID-BOSS: THE CALIBRATOR${loopTag}`
+            : `THE DEFAULT MODE${loopTag}`
       : null;
     this.callbacks.onHudUpdate({
       hp: Math.ceil(this.player.hp),
@@ -4624,6 +5394,10 @@ export class CombatEngine {
       shakeY: this.shakeY,
       slowMo: this.slowMoTimer > 0 ? Math.min(1, this.slowMoTimer * 2.5) : 0,
       actionFlash: this.actionFlash,
+      dashGhosts: this.dashGhosts,
+      dmgNumbers: this.dmgNumbers,
+      playerHurtFlash: this.playerHurtFlash,
+      chapterIndex: this.chapterIndex,
       syncMult: this.syncMult,
       player: this.player,
       enemies: this.enemies,
