@@ -214,6 +214,7 @@ export class CombatEngine {
   private bossSlashHits = 0;
   private emptyCastWarnTimer = 0;
   private dashCooldown = 0;
+  private attackLockTimer = 0;
   private dashWasActive = false;
   private dashTrailHitSet = new Set<number>();
   private slashHitSet = new Set<number>();
@@ -410,6 +411,7 @@ export class CombatEngine {
     this.fixationTargetId = -1;
     this.fixationHits = 0;
     this.dashCount = 0;
+    this.attackLockTimer = 0;
     this.clockPhase = 0;
     this.clockLastBeatIdx = -1;
     this.waterUsedChamber = false;
@@ -745,6 +747,7 @@ export class CombatEngine {
     this.egoWave = null;
     this.comboStep = 1;
     this.comboResetTimer = 0;
+    this.attackLockTimer = 0;
     this.player = {
       x: 200,
       y: 300,
@@ -793,6 +796,7 @@ export class CombatEngine {
     this.sandboxCanisterRespawns = [];
     this.maxCastCharges = mods.maxCastCharges;
     this.stillTimer = 0;
+    this.attackLockTimer = 0;
     this.lettingGoShield = false;
     this.lettingGoCooldown = 0;
     this.fixationTargetId = -1;
@@ -901,6 +905,26 @@ export class CombatEngine {
 
   public getDebugMemoryInfo(): { geometries: number; textures: number } {
     return this.renderer.getMemoryInfo();
+  }
+
+  public getPlayerDebugState(): {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    dashTimer: number;
+    slashTimer: number;
+    attackLockTimer: number;
+  } {
+    return {
+      x: this.player.x,
+      y: this.player.y,
+      vx: this.player.vx,
+      vy: this.player.vy,
+      dashTimer: this.player.dashTimer,
+      slashTimer: this.player.slashTimer,
+      attackLockTimer: this.attackLockTimer,
+    };
   }
 
   public getChamberTelemetry(): { tracesEarned: number; egoDeaths: number } {
@@ -1030,6 +1054,7 @@ export class CombatEngine {
     this.slashCooldown = (baseCd / weapon.comboSpeedMult) * cdScale;
     this.player.slashDuration = isFinisher ? 0.22 : 0.16 / Math.sqrt(weapon.comboSpeedMult);
     this.player.slashTimer = this.player.slashDuration;
+    this.player.dashTimer = 0;
     this.player.slashAngle = this.player.aimAngle;
     this.player.slashDir *= -1;
     this.slashHitSet.clear();
@@ -1041,18 +1066,20 @@ export class CombatEngine {
     if (weapon.id === 'blade') {
       // TUNING ROD: Long narrow rectangle corridor straight ahead!
       this.slashShape = 'rect';
+      this.attackLockTimer = isFinisher ? 0.22 : 0.16;
       this.slashRectLength = (220 + this.mods.slashArcBonus * 1.45) * (isFinisher ? 1.24 : 1.0);
       this.slashRectHalfW = 26 + this.mods.slashArcBonus * 0.22;
       this.player.slashRadius = this.slashRectLength;
       sx = this.player.x + Math.cos(lungeAng) * (this.slashRectLength * 0.65);
       sy = this.player.y + Math.sin(lungeAng) * (this.slashRectLength * 0.65);
-      this.player.vx += Math.cos(lungeAng) * (isFinisher ? 175 : 110);
-      this.player.vy += Math.sin(lungeAng) * (isFinisher ? 175 : 110);
+      this.player.vx = Math.cos(lungeAng) * (isFinisher ? 220 : 135);
+      this.player.vy = Math.sin(lungeAng) * (isFinisher ? 220 : 135);
     } else if (weapon.id === 'daggers') {
       // ASTRAL PENDULUM: Distant mandala circle with guaranteed point-blank dead-zone!
       this.slashShape = 'circle';
-      this.slashCircleR = (66 + this.mods.slashArcBonus * 0.65) * (isFinisher ? 1.32 : 1.0);
-      const minDist = Math.max(150, this.slashCircleR + 68);
+      this.attackLockTimer = isFinisher ? 0.28 : 0.21;
+      this.slashCircleR = (54 + this.mods.slashArcBonus * 0.65) * (isFinisher ? 1.32 : 1.0);
+      const minDist = Math.max(160, this.slashCircleR + 76);
       const maxDist = Math.max(minDist + 130, 310);
       const rawDist = Math.hypot(this.aimWorld.x - this.player.x, this.aimWorld.y - this.player.y);
       const clampedDist = Math.max(minDist, Math.min(maxDist, rawDist || minDist + 40));
@@ -1061,16 +1088,17 @@ export class CombatEngine {
       this.player.slashRadius = this.slashCircleR;
       sx = this.slashCircleX;
       sy = this.slashCircleY;
-      this.player.vx -= Math.cos(lungeAng) * 45;
-      this.player.vy -= Math.sin(lungeAng) * 45;
+      this.player.vx = -Math.cos(lungeAng) * 55;
+      this.player.vy = -Math.sin(lungeAng) * 55;
     } else {
       // VOID SCYTHE: Wide 240° sweeping crescent arc around you!
       this.slashShape = 'arc';
+      this.attackLockTimer = isFinisher ? 0.24 : 0.17;
       this.player.slashRadius = (96 + this.mods.slashArcBonus) * (isFinisher ? 1.22 : 1.0) * (this.phase === 'breakthrough' ? 1.16 : 1.0);
       sx = this.player.x + Math.cos(lungeAng) * (this.player.slashRadius * 0.65);
       sy = this.player.y + Math.sin(lungeAng) * (this.player.slashRadius * 0.65);
-      this.player.vx += Math.cos(lungeAng) * (isFinisher ? 220 : 125);
-      this.player.vy += Math.sin(lungeAng) * (isFinisher ? 220 : 125);
+      this.player.vx = Math.cos(lungeAng) * (isFinisher ? 240 : 145);
+      this.player.vy = Math.sin(lungeAng) * (isFinisher ? 240 : 145);
     }
 
     audio.sfxSlashCombo(this.comboStep, weapon.id);
@@ -1125,7 +1153,7 @@ export class CombatEngine {
               e.vx += (dxC / dC) * pull;
               e.vy += (dyC / dC) * pull;
             }
-            const collapseDmg = 18 * this.mods.slashDamageMult * this.getDamageScale();
+            const collapseDmg = 12 * this.mods.slashDamageMult * this.getDamageScale();
             this.damageEnemy(e, collapseDmg, false, true, false);
           }
         }
@@ -1406,9 +1434,10 @@ export class CombatEngine {
   public triggerDash(): void {
     if (this.paused || !this.player || this.player.fallingTimer > 0) return;
     if (this.dashCooldown > 0) return;
+    this.attackLockTimer = 0;
     this.dashCooldown = 0.54 * this.mods.dashCooldownMult;
     const blinkBoost = this.mods.dashBlinkGap || this.phase === 'breakthrough';
-    this.player.dashTimer = blinkBoost ? 0.24 : 0.19;
+    this.player.dashTimer = 0.24;
     this.dashWasActive = true;
     this.dashTrailHitSet.clear();
     this.player.jumpZ = 0;
@@ -1431,7 +1460,7 @@ export class CombatEngine {
       dy = Math.sin(this.player.aimAngle);
     }
     const len = Math.hypot(dx, dy) || 1;
-    const spd = blinkBoost ? 1060 : 900;
+    const spd = 1060;
     this.player.vx = (dx / len) * spd;
     this.player.vy = (dy / len) * spd;
 
@@ -1466,16 +1495,28 @@ export class CombatEngine {
       });
     }
 
+    // Always spawn sleek departure ring on every dash; add golden outer shimmer on DMT/Breakthrough!
+    this.particles.push({
+      x: originX,
+      y: originY,
+      vx: 0,
+      vy: 0,
+      r: 44,
+      color: this.phase === 'breakthrough' ? '#ff168a' : '#00e5ff',
+      life: 0.28,
+      maxLife: 0.28,
+      shape: 'ring',
+    });
     if (blinkBoost) {
       this.particles.push({
         x: originX,
         y: originY,
         vx: 0,
         vy: 0,
-        r: 44,
-        color: this.phase === 'breakthrough' ? '#ff168a' : '#00e5ff',
-        life: 0.28,
-        maxLife: 0.28,
+        r: 62,
+        color: '#ffd54f',
+        life: 0.24,
+        maxLife: 0.24,
         shape: 'ring',
       });
     }
@@ -2445,8 +2486,8 @@ export class CombatEngine {
     if (this.touchAimActive) {
       let best: InternalEnemy | null = null;
       if (this.mods.weapon.id === 'daggers' && this.enemies.length > 0) {
-        const previewR = 66 + this.mods.slashArcBonus * 0.65;
-        const minDist = Math.max(150, previewR + 68);
+        const previewR = 54 + this.mods.slashArcBonus * 0.65;
+        const minDist = Math.max(160, previewR + 76);
         const maxDist = Math.max(minDist + 130, 310);
         let bestInRing: InternalEnemy | null = null;
         let bestInRingD = Infinity;
@@ -2631,19 +2672,26 @@ export class CombatEngine {
       }
 
       p.jumpZ = 0;
-      const inp = this.getMoveInput();
-      const wkSpeed =
-        this.mods.hasWhiteKnuckling && p.hp <= p.maxHp * 0.45 ? 1.18 : 1.0;
-      const moveSpd = 385 * this.mods.moveSpeedMult * wkSpeed;
-      const targetVx = inp.x * moveSpd;
-      const targetVy = inp.y * moveSpd;
-      p.vx += (targetVx - p.vx) * Math.min(1, dt * 16);
-      p.vy += (targetVy - p.vy) * Math.min(1, dt * 16);
+      if (this.attackLockTimer > 0) {
+        this.attackLockTimer = Math.max(0, this.attackLockTimer - dt);
+        const brake = Math.pow(0.0008, dt);
+        p.vx *= brake;
+        p.vy *= brake;
+      } else {
+        const inp = this.getMoveInput();
+        const wkSpeed =
+          this.mods.hasWhiteKnuckling && p.hp <= p.maxHp * 0.45 ? 1.18 : 1.0;
+        const moveSpd = 385 * this.mods.moveSpeedMult * wkSpeed;
+        const targetVx = inp.x * moveSpd;
+        const targetVy = inp.y * moveSpd;
+        p.vx += (targetVx - p.vx) * Math.min(1, dt * 16);
+        p.vy += (targetVy - p.vy) * Math.min(1, dt * 16);
+      }
     }
 
     p.x = Math.max(40, Math.min(this.stage.worldW - 40, p.x + p.vx * dt));
     p.y = Math.max(40, Math.min(this.stage.worldH - 40, p.y + p.vy * dt));
-    if (Math.hypot(p.vx, p.vy) > 20) p.runPhase += dt * 13;
+    if (Math.hypot(p.vx, p.vy) > 20 && this.attackLockTimer <= 0) p.runPhase += dt * 13;
 
     // Collide with intact cover pillars
     for (const pil of this.stage.pillars) {
@@ -2678,7 +2726,7 @@ export class CombatEngine {
           // ASTRAL PENDULUM: Remote Circle at (slashCircleX, slashCircleY) — NO point-blank hit!
           const dC = Math.hypot(tx - this.slashCircleX, ty - this.slashCircleY);
           const hit = dC <= this.slashCircleR + tr;
-          return { hit, sweetSpot: hit && dC <= this.slashCircleR * 0.42 + tr * 0.35 };
+          return { hit, sweetSpot: hit && dC <= this.slashCircleR * 0.34 + tr * 0.35 };
         }
         // VOID SCYTHE: Wide 246° Player-Centered Crescent Arc
         const dx = tx - p.x;
@@ -2710,7 +2758,7 @@ export class CombatEngine {
           const baseDmg = 28 * weapon.damageMult * finMult * this.mods.slashDamageMult * this.getDamageScale();
 
           // Clean non-double-dipping crit formula:
-          // - Normal hits: full crossingCritMult (1.35 base, scaling with Disso) + Pendulum Bullseye 1.45x floor
+          // - Normal hits: full crossingCritMult (1.35 base, scaling with Disso) + Pendulum Bullseye 1.35x floor
           // - Finishers: already carry weapon.finisherMult, so add bonus crit power above 1.35x cleanly
           // - Ticking Wall Clock: adds +15% rhythm bonus on top!
           let critMult = 1.0;
@@ -2718,7 +2766,7 @@ export class CombatEngine {
             if (!isFinisher) {
               critMult = this.mods.crossingCritMult;
               if (res.sweetSpot && this.slashShape === 'circle') {
-                critMult = Math.max(critMult, 1.45);
+                critMult = Math.max(critMult, 1.35);
               }
             } else {
               critMult =
@@ -4536,8 +4584,8 @@ export class CombatEngine {
 
     let pendulumPreview: { x: number; y: number; radius: number; deadZoneR: number } | null = null;
     if (this.mods.weapon.id === 'daggers') {
-      const previewR = 66 + this.mods.slashArcBonus * 0.65;
-      const minDist = Math.max(150, previewR + 68);
+      const previewR = 54 + this.mods.slashArcBonus * 0.65;
+      const minDist = Math.max(160, previewR + 76);
       const maxDist = Math.max(minDist + 130, 310);
       const rawDist = Math.hypot(this.aimWorld.x - this.player.x, this.aimWorld.y - this.player.y);
       const clampedDist = Math.max(minDist, Math.min(maxDist, rawDist || minDist + 40));

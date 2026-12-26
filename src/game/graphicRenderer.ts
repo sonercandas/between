@@ -1534,7 +1534,7 @@ export class GraphicRenderer {
     );
 
     const spd = Math.hypot(p.vx, p.vy);
-    const moving = spd > 18;
+    const moving = spd > 18 && p.slashTimer <= 0;
     // Smoothly blend facing yaw so turns feel graceful and fluid instead of snappy/robotic
     const targetYaw = Math.atan2(Math.cos(p.aimAngle), Math.sin(p.aimAngle));
     let yawDiff = targetYaw - this.hero.body.rotation.y;

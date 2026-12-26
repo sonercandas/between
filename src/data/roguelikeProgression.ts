@@ -744,11 +744,11 @@ export const WEAPONS: WeaponDef[] = [
     accent: '#c6ff00',
     unlockCost: 0,
     summary: 'Snaps a glowing mandala circle at range (dead-zone point-blank!). Bullseye crits & hit-3 collapse.',
-    comboSpeedMult: 1.10,
-    damageMult: 0.96,
+    comboSpeedMult: 0.86,
+    damageMult: 0.78,
     reachMult: 1.0,
-    thresholdMult: 1.15,
-    finisherMult: 1.65,
+    thresholdMult: 0.92,
+    finisherMult: 1.45,
   },
 ];
 

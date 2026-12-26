@@ -1808,6 +1808,9 @@ syncTouchUI();
   openCodexDemo: () => showBuildInspectorModal('codex'),
   getSavedRun: () => loadActiveRun(),
   detonateCanisterDemo: () => engine.debugDetonateCanister(),
+  getPlayerState: () => engine.getPlayerDebugState(),
+  dashDemo: () => engine.triggerDash(),
+  slashDemo: () => engine.triggerSlash(),
   loadVaultDemo: () => {
     inRun = true;
     inSandbox = false;
